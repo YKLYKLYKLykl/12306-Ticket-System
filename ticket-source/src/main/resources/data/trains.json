@@ -1,0 +1,44 @@
+[
+  {
+    "trainId": "G101",
+    "trainName": "京沪高铁",
+    "fromStation": "北京南",
+    "toStation": "上海虹桥",
+    "departureTime": "08:00",
+    "arrivalTime": "13:00",
+    "basePrice": 553.0,
+    "seatInventory": {
+      "二等座": 200,
+      "一等座": 100,
+      "商务座": 30
+    }
+  },
+  {
+    "trainId": "G203",
+    "trainName": "京沪高速",
+    "fromStation": "北京南",
+    "toStation": "上海虹桥",
+    "departureTime": "14:00",
+    "arrivalTime": "19:00",
+    "basePrice": 553.0,
+    "seatInventory": {
+      "二等座": 150,
+      "一等座": 80,
+      "商务座": 20
+    }
+  },
+  {
+    "trainId": "K123",
+    "trainName": "京沪快速",
+    "fromStation": "北京",
+    "toStation": "上海",
+    "departureTime": "22:00",
+    "arrivalTime": "12:00",
+    "basePrice": 156.5,
+    "seatInventory": {
+      "硬座": 300,
+      "硬卧": 180,
+      "软卧": 60
+    }
+  }
+]
