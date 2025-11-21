@@ -1,4 +1,4 @@
 package com.bupt.ticket.source.service;
 
-public class SourceService {
+public interface SourceService {
 }

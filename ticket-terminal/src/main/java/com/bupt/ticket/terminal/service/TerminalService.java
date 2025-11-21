@@ -1,4 +1,4 @@
 package com.bupt.ticket.terminal.service;
 
-public class TerminalService {
+public interface TerminalService {
 }
