@@ -16,6 +16,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * 票务服务Socket适配器
  * 负责将Socket消息路由到对应的业务服务
  * 提供Mock实现支持独立开发
+ * - 消息类型到业务处理器的路由映射
+ * - 提供Mock业务逻辑支持独立开发
+ * - 统一错误处理和响应格式
  */
 public class TicketServiceSocketAdapter {
 
@@ -109,11 +112,12 @@ public class TicketServiceSocketAdapter {
         }
 
         try {
+            // 据消息类型获取对应的处理器
             MessageType messageType = request.getType();
             MessageHandler handler = messageHandlers.get(messageType);
 
             if (handler != null) {
-                return handler.handle(request);
+                return handler.handle(request);   // 执行业务处理
             } else {
                 return createErrorResponse(
                         "不支持的消息类型: " + messageType,
@@ -211,9 +215,11 @@ public class TicketServiceSocketAdapter {
         System.out.println("🎫 处理锁票请求");
 
         try {
+            // 解析购票请求数据
             PurchaseRequest purchaseRequest = JsonUtils.fromJson(
                     JsonUtils.toJson(request.getData()), PurchaseRequest.class);
 
+            // 参数验证
             if (purchaseRequest == null || !purchaseRequest.isValid()) {
                 return createErrorResponse("无效的购票请求", ErrorCode.INVALID_PASSENGER_COUNT);
             }
@@ -223,16 +229,19 @@ public class TicketServiceSocketAdapter {
             String seatType = purchaseRequest.getSeatType();
             int passengerCount = purchaseRequest.getPassengerCount();
 
+            // 查找车次信息
             Train train = mockTrains.get(trainId);
             if (train == null) {
                 return createErrorResponse("车次不存在", ErrorCode.INVALID_TRAIN_ID);
             }
 
+            // 检查余票
             Integer availableSeats = train.getSeatInventory().get(seatType);
             if (availableSeats == null) {
                 return createErrorResponse("席位类型不存在", ErrorCode.INVALID_SEAT_TYPE);
             }
 
+            // Mock锁票成功
             if (availableSeats < passengerCount) {
                 return createErrorResponse("余票不足", ErrorCode.TICKET_NOT_AVAILABLE);
             }

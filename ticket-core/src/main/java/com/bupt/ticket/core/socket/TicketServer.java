@@ -19,6 +19,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 票务系统核心Socket服务器
  * 基于JDK 21虚拟线程实现高并发连接处理
  * 负责接收购票终端和票源系统的网络连接
+ * - 监听端口，接受客户端连接
+ * - 管理所有客户端连接的生命周期
+ * - 提供消息广播和定向发送能力
  */
 public class TicketServer {
     private ServerSocket serverSocket;
@@ -62,7 +65,7 @@ public class TicketServer {
             // 主监听循环
             while (isRunning.get()) {
                 try {
-                    // 接受客户端连接（会阻塞直到有连接或超时）
+                    // 接受客户端连接（会阻塞直到有连接或超时，最多等待1秒）
                     Socket clientSocket = serverSocket.accept();
 
                     // 检查连接数限制
@@ -111,8 +114,8 @@ public class TicketServer {
         // 使用虚拟线程处理客户端通信
         if (CoreConfig.Server.USE_VIRTUAL_THREADS) {
             Thread.startVirtualThread(() -> {
-                clientHandler.run();
-                connectionCount.decrementAndGet();
+                clientHandler.run();    // 在新虚拟线程中运行处理器
+                connectionCount.decrementAndGet();  // 连接计数减少
                 System.out.println("🔌 客户端断开连接: " + clientInfo);
             });
         } else {
@@ -180,29 +183,36 @@ public class TicketServer {
     }
 
     /**
-     * 注册客户端处理器（用于消息路由）
+     * 注册客户端处理器 - 写者操作
+     * 修改clientHandlers映射，需要同步控制
      */
     public void registerClientHandler(String clientId, ClientHandler handler) {
+        // 写入操作 - ConcurrentHashMap.put() 内部有同步机制
         clientHandlers.put(clientId, handler);
         System.out.println("📝 注册客户端: " + clientId);
     }
 
     /**
-     * 注销客户端处理器
+     * 注销客户端处理器 - 写者操作
+     * 修改clientHandlers映射，需要同步控制
      */
     public void unregisterClientHandler(String clientId) {
+        // 写入操作 - ConcurrentHashMap.remove() 内部有同步机制
         clientHandlers.remove(clientId);
         System.out.println("📝 注销客户端: " + clientId);
     }
 
     /**
-     * 向特定客户端发送消息
+     * 向特定客户端发送消息 - 读者操作
      * 用于主动推送（如状态更新、超时通知）
+     * 多个线程可以同时读取clientHandlers
      */
     public boolean sendToClient(String clientId, SocketMessage message) {
+        // 读取操作 - ConcurrentHashMap.get() 允许多个读者同时访问
         ClientHandler handler = clientHandlers.get(clientId);
+
         if (handler != null && handler.isConnected()) {
-            return handler.sendMessage(message);
+            return handler.sendMessage(message);  // 发送消息
         } else {
             System.out.println("⚠️ 客户端未连接或不存在: " + clientId);
             return false;
@@ -210,15 +220,17 @@ public class TicketServer {
     }
 
     /**
-     * 广播消息给所有客户端
+     * 广播消息给所有客户端 - 读者操作
      * 用于全局状态同步（如余票更新）
+     * 遍历所有客户端，但不修改映射
      */
     public void broadcastToAllClients(SocketMessage message) {
         System.out.println("📢 广播消息给 " + clientHandlers.size() + " 个客户端");
 
+        // 遍历读取 - 多个线程可以同时执行
         clientHandlers.forEach((clientId, handler) -> {
             if (handler.isConnected()) {
-                handler.sendMessage(message);
+                handler.sendMessage(message);  // 发送消息
             }
         });
     }
@@ -266,7 +278,7 @@ public class TicketServer {
     /**
      * 测试用的主方法
      */
-    public static void main(String[] args) {
+    static void main(String[] args) {
         System.out.println("🧪 启动TicketServer测试...");
 
         // 创建Mock适配器用于测试
