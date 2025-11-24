@@ -15,6 +15,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 客户端连接处理器
  * 每个客户端连接对应一个独立的ClientHandler实例
  * 负责消息接收、解析、路由和响应
+ * - 管理单个客户端连接的完整生命周期
+ * - 处理消息的接收、解析和响应
+ * - 维护客户端状态和心跳检测
  */
 public class ClientHandler implements Runnable {
     private final Socket clientSocket;
@@ -22,6 +25,8 @@ public class ClientHandler implements Runnable {
     private final TicketServer ticketServer;  // 新增：服务器引用
     private BufferedReader reader;
     private PrintWriter writer;
+
+    // 连接状态管理
     private final AtomicBoolean isConnected = new AtomicBoolean(false);
     private final AtomicBoolean isRunning = new AtomicBoolean(false);
 
@@ -54,7 +59,7 @@ public class ClientHandler implements Runnable {
         System.out.println("🟢 开始处理客户端连接: " + getClientInfo());
 
         try {
-            // 主消息处理循环
+            // 主消息处理循环，持续读取消息直到连接断开
             while (isRunning.get() && isConnected.get()) {
                 String messageJson = readMessage();
                 if (messageJson == null) {
@@ -100,6 +105,7 @@ public class ClientHandler implements Runnable {
      */
     private String readMessage() {
         try {
+            // 读取一行JSON消息（阻塞式读取）
             String messageJson = reader.readLine();
             if (messageJson == null) {
                 // 客户端主动关闭连接
