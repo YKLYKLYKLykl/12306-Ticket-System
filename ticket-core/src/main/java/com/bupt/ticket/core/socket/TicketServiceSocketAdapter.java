@@ -112,7 +112,7 @@ public class TicketServiceSocketAdapter {
         }
 
         try {
-            // 据消息类型获取对应的处理器
+            // 根据消息类型获取对应的处理器
             MessageType messageType = request.getType();
             MessageHandler handler = messageHandlers.get(messageType);
 
