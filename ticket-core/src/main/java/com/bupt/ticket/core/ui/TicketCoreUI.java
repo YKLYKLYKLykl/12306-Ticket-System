@@ -3,6 +3,7 @@ package com.bupt.ticket.core.ui;
 import com.bupt.ticket.common.config.AppConfig;
 import com.bupt.ticket.common.constants.OrderStatus;
 import com.bupt.ticket.common.models.Order;
+import com.bupt.ticket.common.models.PurchaseRequest;
 import com.bupt.ticket.common.models.Train;
 import com.bupt.ticket.core.service.OrderService;
 import com.bupt.ticket.core.service.TicketService;
@@ -59,9 +60,6 @@ public class TicketCoreUI extends Application {
 
     // 图表组件
     private PieChart orderStatusChart;
-    private LineChart<String, Number> performanceChart;
-    private CategoryAxis xAxis;
-    private NumberAxis yAxis;
 
     // 统计卡片
     private VBox statsContainer;
@@ -84,6 +82,9 @@ public class TicketCoreUI extends Application {
         initializeUI(primaryStage);
         setupEventHandlers();
         startAutoRefresh();
+
+        // 添加测试数据初始化
+        initializeTestData();
         loadInitialData();
     }
 
@@ -110,7 +111,7 @@ public class TicketCoreUI extends Application {
 
         // 创建场景
         Scene scene = new Scene(root, 1400, 900);
-        scene.getStylesheets().add(getClass().getResource("/styles/core-ui.css").toExternalForm());
+        scene.getStylesheets().add(Objects.requireNonNull(getClass().getResource("/styles/core-ui.css")).toExternalForm());
 
         // 配置主窗口
         primaryStage.setTitle("票务系统监控中心 - 北京邮电大学");
@@ -229,10 +230,7 @@ public class TicketCoreUI extends Application {
         // 票务统计卡片
         VBox ticketStats = createStatCard("🎫 票务统计", "0", "张票已售出", "#e67e22");
 
-        // 性能统计卡片
-        VBox perfStats = createStatCard("⚡ 系统性能", "100%", "运行正常", "#9b59b6");
-
-        statsRow.getChildren().addAll(trainStats, orderStats, ticketStats, perfStats);
+        statsRow.getChildren().addAll(trainStats, orderStats, ticketStats);
         return statsRow;
     }
 
@@ -274,12 +272,10 @@ public class TicketCoreUI extends Application {
         VBox pieChartContainer = createChartContainer("订单状态分布", createOrderStatusChart());
         pieChartContainer.setPrefWidth(400);
 
-        // 性能折线图
-        VBox lineChartContainer = createChartContainer("系统性能趋势", createPerformanceChart());
-        lineChartContainer.setPrefWidth(600);
-
-        HBox.setHgrow(lineChartContainer, Priority.ALWAYS);
-        chartsRow.getChildren().addAll(pieChartContainer, lineChartContainer);
+        // 只保留饼图，占满整个宽度
+        pieChartContainer.setPrefWidth(1000);
+        HBox.setHgrow(pieChartContainer, Priority.ALWAYS);
+        chartsRow.getChildren().addAll(pieChartContainer);
 
         return chartsRow;
     }
@@ -309,24 +305,6 @@ public class TicketCoreUI extends Application {
         orderStatusChart.setStyle("-fx-font-size: 10px;");
         updateOrderStatusChart();
         return orderStatusChart;
-    }
-
-    /**
-     * 创建性能折线图
-     */
-    private LineChart<String, Number> createPerformanceChart() {
-        xAxis = new CategoryAxis();
-        yAxis = new NumberAxis(0, 100, 10);
-        yAxis.setLabel("百分比 (%)");
-
-        performanceChart = new LineChart<>(xAxis, yAxis);
-        performanceChart.setTitle("系统性能指标");
-        performanceChart.setLegendVisible(false);
-
-        // 初始化性能数据
-        initializePerformanceData();
-
-        return performanceChart;
     }
 
     /**
@@ -698,9 +676,6 @@ public class TicketCoreUI extends Application {
                 updateOrderStatusChart();
             });
 
-            // 更新性能数据
-            updatePerformanceData();
-
             // 更新最后刷新时间
             Platform.runLater(() -> {
                 Label lastUpdate = (Label) root.lookup("#last-update-time");
@@ -768,52 +743,6 @@ public class TicketCoreUI extends Application {
                         entry.getValue()
                 );
                 orderStatusChart.getData().add(slice);
-            }
-        });
-    }
-
-    /**
-     * 初始化性能数据
-     */
-    private void initializePerformanceData() {
-        Platform.runLater(() -> {
-            // 创建性能数据系列
-            XYChart.Series<String, Number> series = new XYChart.Series<>();
-
-            // 添加初始数据点
-            String[] timePoints = {"10:00", "10:01", "10:02", "10:03", "10:04"};
-            for (String time : timePoints) {
-                series.getData().add(new XYChart.Data<>(time, Math.random() * 100));
-            }
-
-            performanceChart.getData().add(series);
-        });
-    }
-
-    /**
-     * 更新性能数据
-     */
-    private void updatePerformanceData() {
-        Platform.runLater(() -> {
-            if (performanceChart.getData().isEmpty()) return;
-
-            XYChart.Series<String, Number> series = performanceChart.getData().get(0);
-
-            // 移除最旧的数据点（如果超过5个）
-            if (series.getData().size() > 5) {
-                series.getData().remove(0);
-            }
-
-            // 添加新的数据点
-            String currentTime = LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
-            double performanceValue = 80 + Math.random() * 20; // 模拟80-100%的性能
-
-            series.getData().add(new XYChart.Data<>(currentTime, performanceValue));
-
-            // 更新性能统计卡片
-            Label perfStatLabel = (Label) root.lookup("#stat-系统性能");
-            if (perfStatLabel != null) {
-                perfStatLabel.setText(String.format("%.0f%%", performanceValue));
             }
         });
     }
@@ -1011,6 +940,61 @@ public class TicketCoreUI extends Application {
         }
         addLog("🔚 监控界面关闭");
         System.out.println("票务系统监控界面已关闭");
+    }
+
+    // 在 TicketCoreUI 中添加测试数据初始化方法
+    private void initializeTestData() {
+        addLog("🧪 初始化测试数据...");
+
+        try {
+            // 添加测试车次
+            Train train1 = new Train();
+            train1.setTrainId("G101");
+            train1.setTrainName("北京南-上海虹桥");
+            train1.setFromStation("北京南");
+            train1.setToStation("上海虹桥");
+            train1.setSeatInventory(new HashMap<>() {{
+                put("一等座", 20);
+                put("二等座", 100);
+            }});
+            ticketService.addOrUpdateTrain(train1);
+
+            Train train2 = new Train();
+            train2.setTrainId("G202");
+            train2.setTrainName("北京西-广州南");
+            train2.setFromStation("北京西");
+            train2.setToStation("广州南");
+            train2.setSeatInventory(new HashMap<>() {{
+                put("商务座", 10);
+                put("一等座", 30);
+                put("二等座", 150);
+            }});
+            ticketService.addOrUpdateTrain(train2);
+
+            // 添加测试订单
+            PurchaseRequest request1 = new PurchaseRequest();
+            request1.setTerminalId("APP_001");
+            request1.setTrainId("G101");
+            request1.setSeatType("二等座");
+            request1.setPassengerCount(2);
+
+            Order order1 = orderService.createOrder("APP_001", request1);
+            orderService.lockSuccess(order1.getOrderId());
+
+            PurchaseRequest request2 = new PurchaseRequest();
+            request2.setTerminalId("KIOSK_001");
+            request2.setTrainId("G202");
+            request2.setSeatType("一等座");
+            request2.setPassengerCount(1);
+
+            Order order2 = orderService.createOrder("KIOSK_001", request2);
+            orderService.confirmPayment(order2.getOrderId(), "PAY_001");
+
+            addLog("✅ 测试数据初始化完成");
+
+        } catch (Exception e) {
+            addLog("❌ 测试数据初始化失败: " + e.getMessage());
+        }
     }
 
     // ==================== 主程序入口 ====================
