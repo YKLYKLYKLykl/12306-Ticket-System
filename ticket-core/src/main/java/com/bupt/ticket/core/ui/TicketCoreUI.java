@@ -1,4 +1,1021 @@
 package com.bupt.ticket.core.ui;
 
-public class TicketCoreUI {
+import com.bupt.ticket.common.config.AppConfig;
+import com.bupt.ticket.common.constants.OrderStatus;
+import com.bupt.ticket.common.models.Order;
+import com.bupt.ticket.common.models.Train;
+import com.bupt.ticket.core.service.OrderService;
+import com.bupt.ticket.core.service.TicketService;
+import com.bupt.ticket.core.service.OrderServiceImpl;
+import com.bupt.ticket.core.service.TicketServiceImpl;
+import javafx.animation.Timeline;
+import javafx.application.Application;
+import javafx.application.Platform;
+import javafx.collections.FXCollections;
+import javafx.collections.ObservableList;
+import javafx.collections.transformation.FilteredList;
+import javafx.collections.transformation.SortedList;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.Scene;
+import javafx.scene.chart.*;
+import javafx.scene.control.*;
+import javafx.scene.control.cell.PropertyValueFactory;
+import javafx.scene.layout.*;
+import javafx.stage.Stage;
+import javafx.util.Duration;
+
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 票务系统核心监控界面 - 仪表盘式布局
+ * 实时监控车次余票、订单状态、系统性能等关键指标
+ */
+public class TicketCoreUI extends Application {
+
+    // ==================== 服务层依赖 ====================
+    private final TicketService ticketService = new TicketServiceImpl();
+    private final OrderService orderService = new OrderServiceImpl();
+
+    // ==================== UI组件 ====================
+    // 主容器
+    private BorderPane root;
+    private VBox dashboardContainer;
+
+    // 表格数据
+    private ObservableList<Train> trainData = FXCollections.observableArrayList();
+    private ObservableList<Order> orderData = FXCollections.observableArrayList();
+    private ObservableList<String> logData = FXCollections.observableArrayList();
+
+    // 表格组件
+    private TableView<Train> trainTable;
+    private TableView<Order> orderTable;
+    private ListView<String> logList;
+
+    // 图表组件
+    private PieChart orderStatusChart;
+    private LineChart<String, Number> performanceChart;
+    private CategoryAxis xAxis;
+    private NumberAxis yAxis;
+
+    // 统计卡片
+    private VBox statsContainer;
+
+    // 控制组件
+    private Button refreshBtn;
+    private Button startSystemBtn;
+    private Button stopSystemBtn;
+    private TextField searchField;
+    private ComboBox<String> filterComboBox;
+
+    // 定时任务
+    private ScheduledExecutorService scheduler;
+    private Timeline autoRefreshTimeline;
+
+    // ==================== 初始化方法 ====================
+
+    @Override
+    public void start(Stage primaryStage) {
+        initializeUI(primaryStage);
+        setupEventHandlers();
+        startAutoRefresh();
+        loadInitialData();
+    }
+
+    /**
+     * 初始化UI界面
+     */
+    private void initializeUI(Stage primaryStage) {
+        // 创建根布局
+        root = new BorderPane();
+        root.setPadding(new Insets(10));
+
+        // 设置顶部标题栏
+        root.setTop(createHeader());
+
+        // 设置中心仪表盘
+        dashboardContainer = createDashboard();
+        ScrollPane scrollPane = new ScrollPane(dashboardContainer);
+        scrollPane.setFitToWidth(true);
+        scrollPane.setStyle("-fx-background: transparent; -fx-background-color: transparent;");
+        root.setCenter(scrollPane);
+
+        // 设置底部状态栏
+        root.setBottom(createFooter());
+
+        // 创建场景
+        Scene scene = new Scene(root, 1400, 900);
+        scene.getStylesheets().add(getClass().getResource("/styles/core-ui.css").toExternalForm());
+
+        // 配置主窗口
+        primaryStage.setTitle("票务系统监控中心 - 北京邮电大学");
+        primaryStage.setScene(scene);
+        primaryStage.setOnCloseRequest(e -> cleanup());
+        primaryStage.show();
+
+        System.out.println("🎯 票务系统监控界面启动成功");
+    }
+
+    // ==================== 界面组件创建方法 ====================
+
+    /**
+     * 创建顶部标题栏
+     */
+    private HBox createHeader() {
+        HBox header = new HBox(20);
+        header.setPadding(new Insets(15));
+        header.setAlignment(Pos.CENTER_LEFT);
+        header.setStyle("-fx-background-color: #2c3e50; -fx-text-fill: white;");
+
+        // 系统标题
+        Label titleLabel = new Label("🚄 票务系统监控中心");
+        titleLabel.setStyle("-fx-font-size: 24px; -fx-font-weight: bold; -fx-text-fill: white;");
+
+        // 系统状态指示器
+        HBox statusIndicator = createStatusIndicator();
+
+        // 控制按钮组
+        HBox controlButtons = createControlButtons();
+
+        HBox.setHgrow(titleLabel, Priority.ALWAYS);
+        header.getChildren().addAll(titleLabel, statusIndicator, controlButtons);
+
+        return header;
+    }
+
+    /**
+     * 创建系统状态指示器
+     */
+    private HBox createStatusIndicator() {
+        HBox statusBox = new HBox(10);
+        statusBox.setAlignment(Pos.CENTER);
+
+        Label statusLabel = new Label("系统状态:");
+        statusLabel.setStyle("-fx-text-fill: white;");
+
+        Label statusValue = new Label("运行中");
+        statusValue.setStyle("-fx-text-fill: #2ecc71; -fx-font-weight: bold;");
+        statusValue.setId("system-status");
+
+        statusBox.getChildren().addAll(statusLabel, statusValue);
+        return statusBox;
+    }
+
+    /**
+     * 创建控制按钮组
+     */
+    private HBox createControlButtons() {
+        HBox buttonBox = new HBox(10);
+        buttonBox.setAlignment(Pos.CENTER);
+
+        // 刷新按钮
+        refreshBtn = new Button("🔄 刷新");
+        refreshBtn.setStyle("-fx-background-color: #3498db; -fx-text-fill: white;");
+
+        // 系统控制按钮
+        startSystemBtn = new Button("▶️ 启动系统");
+        startSystemBtn.setStyle("-fx-background-color: #2ecc71; -fx-text-fill: white;");
+
+        stopSystemBtn = new Button("⏹️ 停止系统");
+        stopSystemBtn.setStyle("-fx-background-color: #e74c3c; -fx-text-fill: white;");
+        stopSystemBtn.setDisable(true);
+
+        buttonBox.getChildren().addAll(refreshBtn, startSystemBtn, stopSystemBtn);
+        return buttonBox;
+    }
+
+    /**
+     * 创建主仪表盘
+     */
+    private VBox createDashboard() {
+        VBox dashboard = new VBox(20);
+        dashboard.setPadding(new Insets(20));
+        dashboard.setStyle("-fx-background-color: #ecf0f1;");
+
+        // 第一行：统计卡片
+        HBox statsRow = createStatsCards();
+
+        // 第二行：图表区域
+        HBox chartsRow = createChartsArea();
+
+        // 第三行：数据表格区域
+        HBox tablesRow = createTablesArea();
+
+        // 第四行：日志区域
+        VBox logsArea = createLogsArea();
+
+        dashboard.getChildren().addAll(statsRow, chartsRow, tablesRow, logsArea);
+        return dashboard;
+    }
+
+    /**
+     * 创建统计卡片行
+     */
+    private HBox createStatsCards() {
+        HBox statsRow = new HBox(15);
+        statsRow.setAlignment(Pos.CENTER);
+
+        // 车次统计卡片
+        VBox trainStats = createStatCard("📊 车次统计", "0", "个车次在线", "#3498db");
+
+        // 订单统计卡片
+        VBox orderStats = createStatCard("📦 订单统计", "0", "个订单处理中", "#2ecc71");
+
+        // 票务统计卡片
+        VBox ticketStats = createStatCard("🎫 票务统计", "0", "张票已售出", "#e67e22");
+
+        // 性能统计卡片
+        VBox perfStats = createStatCard("⚡ 系统性能", "100%", "运行正常", "#9b59b6");
+
+        statsRow.getChildren().addAll(trainStats, orderStats, ticketStats, perfStats);
+        return statsRow;
+    }
+
+    /**
+     * 创建单个统计卡片
+     */
+    private VBox createStatCard(String title, String value, String description, String color) {
+        VBox card = new VBox(10);
+        card.setPadding(new Insets(20));
+        card.setAlignment(Pos.CENTER);
+        card.setStyle(String.format(
+                "-fx-background-color: white; -fx-border-color: %s; -fx-border-width: 2px; -fx-border-radius: 5px; -fx-background-radius: 5px;",
+                color
+        ));
+        card.setPrefSize(200, 120);
+
+        Label titleLabel = new Label(title);
+        titleLabel.setStyle("-fx-font-size: 14px; -fx-font-weight: bold;");
+
+        Label valueLabel = new Label(value);
+        valueLabel.setStyle(String.format("-fx-font-size: 28px; -fx-font-weight: bold; -fx-text-fill: %s;", color));
+        valueLabel.setId("stat-" + title.replace(" ", "-"));
+
+        Label descLabel = new Label(description);
+        descLabel.setStyle("-fx-font-size: 12px; -fx-text-fill: #7f8c8d;");
+
+        card.getChildren().addAll(titleLabel, valueLabel, descLabel);
+        return card;
+    }
+
+    /**
+     * 创建图表区域
+     */
+    private HBox createChartsArea() {
+        HBox chartsRow = new HBox(15);
+        chartsRow.setAlignment(Pos.CENTER);
+
+        // 订单状态饼图
+        VBox pieChartContainer = createChartContainer("订单状态分布", createOrderStatusChart());
+        pieChartContainer.setPrefWidth(400);
+
+        // 性能折线图
+        VBox lineChartContainer = createChartContainer("系统性能趋势", createPerformanceChart());
+        lineChartContainer.setPrefWidth(600);
+
+        HBox.setHgrow(lineChartContainer, Priority.ALWAYS);
+        chartsRow.getChildren().addAll(pieChartContainer, lineChartContainer);
+
+        return chartsRow;
+    }
+
+    /**
+     * 创建图表容器
+     */
+    private VBox createChartContainer(String title, Chart chart) {
+        VBox container = new VBox(10);
+        container.setPadding(new Insets(15));
+        container.setStyle("-fx-background-color: white; -fx-border-radius: 5px; -fx-background-radius: 5px;");
+
+        Label titleLabel = new Label(title);
+        titleLabel.setStyle("-fx-font-size: 16px; -fx-font-weight: bold;");
+
+        chart.setPrefSize(380, 250);
+        container.getChildren().addAll(titleLabel, chart);
+
+        return container;
+    }
+
+    /**
+     * 创建订单状态饼图
+     */
+    private PieChart createOrderStatusChart() {
+        orderStatusChart = new PieChart();
+        orderStatusChart.setStyle("-fx-font-size: 10px;");
+        updateOrderStatusChart();
+        return orderStatusChart;
+    }
+
+    /**
+     * 创建性能折线图
+     */
+    private LineChart<String, Number> createPerformanceChart() {
+        xAxis = new CategoryAxis();
+        yAxis = new NumberAxis(0, 100, 10);
+        yAxis.setLabel("百分比 (%)");
+
+        performanceChart = new LineChart<>(xAxis, yAxis);
+        performanceChart.setTitle("系统性能指标");
+        performanceChart.setLegendVisible(false);
+
+        // 初始化性能数据
+        initializePerformanceData();
+
+        return performanceChart;
+    }
+
+    /**
+     * 创建表格区域
+     */
+    private HBox createTablesArea() {
+        HBox tablesRow = new HBox(15);
+        tablesRow.setAlignment(Pos.CENTER);
+
+        // 车次余票表格
+        VBox trainTableContainer = createTableContainer("车次余票信息", createTrainTable());
+        trainTableContainer.setPrefWidth(600);
+
+        // 订单信息表格
+        VBox orderTableContainer = createTableContainer("订单状态信息", createOrderTable());
+        orderTableContainer.setPrefWidth(600);
+
+        HBox.setHgrow(trainTableContainer, Priority.ALWAYS);
+        HBox.setHgrow(orderTableContainer, Priority.ALWAYS);
+        tablesRow.getChildren().addAll(trainTableContainer, orderTableContainer);
+
+        return tablesRow;
+    }
+
+    /**
+     * 创建表格容器
+     */
+    private VBox createTableContainer(String title, TableView<?> table) {
+        VBox container = new VBox(10);
+        container.setPadding(new Insets(15));
+        container.setStyle("-fx-background-color: white; -fx-border-radius: 5px; -fx-background-radius: 5px;");
+
+        HBox headerBox = new HBox(10);
+        headerBox.setAlignment(Pos.CENTER_LEFT);
+
+        Label titleLabel = new Label(title);
+        titleLabel.setStyle("-fx-font-size: 16px; -fx-font-weight: bold;");
+
+        // 搜索和筛选组件
+        HBox filterBox = createTableFilters();
+
+        HBox.setHgrow(titleLabel, Priority.ALWAYS);
+        headerBox.getChildren().addAll(titleLabel, filterBox);
+
+        table.setPrefHeight(300);
+        container.getChildren().addAll(headerBox, table);
+
+        return container;
+    }
+
+    /**
+     * 创建表格筛选组件
+     */
+    private HBox createTableFilters() {
+        HBox filterBox = new HBox(10);
+        filterBox.setAlignment(Pos.CENTER_RIGHT);
+
+        searchField = new TextField();
+        searchField.setPromptText("搜索...");
+        searchField.setPrefWidth(150);
+
+        filterComboBox = new ComboBox<>();
+        filterComboBox.setPromptText("筛选");
+        filterComboBox.setPrefWidth(120);
+
+        filterBox.getChildren().addAll(searchField, filterComboBox);
+        return filterBox;
+    }
+
+    /**
+     * 创建车次余票表格
+     */
+    private TableView<Train> createTrainTable() {
+        trainTable = new TableView<>();
+        trainTable.setItems(trainData);
+
+        // 车次号列
+        TableColumn<Train, String> trainIdCol = new TableColumn<>("车次号");
+        trainIdCol.setCellValueFactory(new PropertyValueFactory<>("trainId"));
+        trainIdCol.setPrefWidth(100);
+
+        // 车次名称列
+        TableColumn<Train, String> trainNameCol = new TableColumn<>("车次名称");
+        trainNameCol.setCellValueFactory(new PropertyValueFactory<>("trainName"));
+        trainNameCol.setPrefWidth(120);
+
+        // 始发站列
+        TableColumn<Train, String> fromStationCol = new TableColumn<>("始发站");
+        fromStationCol.setCellValueFactory(new PropertyValueFactory<>("fromStation"));
+        fromStationCol.setPrefWidth(80);
+
+        // 终到站列
+        TableColumn<Train, String> toStationCol = new TableColumn<>("终到站");
+        toStationCol.setCellValueFactory(new PropertyValueFactory<>("toStation"));
+        toStationCol.setPrefWidth(80);
+
+        // 余票信息列（动态创建）
+        TableColumn<Train, String> inventoryCol = new TableColumn<>("余票信息");
+        inventoryCol.setCellValueFactory(cellData -> {
+            Train train = cellData.getValue();
+            StringBuilder inventory = new StringBuilder();
+            if (train.getSeatInventory() != null) {
+                for (Map.Entry<String, Integer> entry : train.getSeatInventory().entrySet()) {
+                    inventory.append(entry.getKey()).append(":").append(entry.getValue()).append(" ");
+                }
+            }
+            return new javafx.beans.property.SimpleStringProperty(inventory.toString());
+        });
+        inventoryCol.setPrefWidth(200);
+
+        trainTable.getColumns().addAll(trainIdCol, trainNameCol, fromStationCol, toStationCol, inventoryCol);
+
+        // 设置双击查看详情
+        trainTable.setRowFactory(tv -> {
+            TableRow<Train> row = new TableRow<>();
+            row.setOnMouseClicked(event -> {
+                if (event.getClickCount() == 2 && (!row.isEmpty())) {
+                    showTrainDetails(row.getItem());
+                }
+            });
+            return row;
+        });
+
+        return trainTable;
+    }
+
+    /**
+     * 创建订单信息表格
+     */
+    private TableView<Order> createOrderTable() {
+        orderTable = new TableView<>();
+        orderTable.setItems(orderData);
+
+        // 订单ID列
+        TableColumn<Order, String> orderIdCol = new TableColumn<>("订单ID");
+        orderIdCol.setCellValueFactory(new PropertyValueFactory<>("orderId"));
+        orderIdCol.setPrefWidth(120);
+
+        // 终端ID列
+        TableColumn<Order, String> terminalIdCol = new TableColumn<>("终端ID");
+        terminalIdCol.setCellValueFactory(new PropertyValueFactory<>("terminalId"));
+        terminalIdCol.setPrefWidth(100);
+
+        // 车次号列
+        TableColumn<Order, String> trainIdCol = new TableColumn<>("车次号");
+        trainIdCol.setCellValueFactory(cellData -> {
+            Order order = cellData.getValue();
+            String trainId = order.getRequest() != null ? order.getRequest().getTrainId() : "N/A";
+            return new javafx.beans.property.SimpleStringProperty(trainId);
+        });
+        trainIdCol.setPrefWidth(80);
+
+        // 状态列
+        TableColumn<Order, String> statusCol = new TableColumn<>("状态");
+        statusCol.setCellValueFactory(cellData -> {
+            Order order = cellData.getValue();
+            return new javafx.beans.property.SimpleStringProperty(order.getStatus().getDescription());
+        });
+        statusCol.setPrefWidth(80);
+
+        // 创建时间列
+        TableColumn<Order, String> createTimeCol = new TableColumn<>("创建时间");
+        createTimeCol.setCellValueFactory(cellData -> {
+            Order order = cellData.getValue();
+            String time = order.getCreateTime() != null ?
+                    order.getCreateTime().format(DateTimeFormatter.ofPattern("HH:mm:ss")) : "N/A";
+            return new javafx.beans.property.SimpleStringProperty(time);
+        });
+        createTimeCol.setPrefWidth(80);
+
+        // 金额列
+        TableColumn<Order, String> amountCol = new TableColumn<>("金额");
+        amountCol.setCellValueFactory(cellData -> {
+            Order order = cellData.getValue();
+            return new javafx.beans.property.SimpleStringProperty(String.format("¥%.2f", order.getTotalAmount()));
+        });
+        amountCol.setPrefWidth(80);
+
+        orderTable.getColumns().addAll(orderIdCol, terminalIdCol, trainIdCol, statusCol, createTimeCol, amountCol);
+
+        // 设置双击查看详情
+        orderTable.setRowFactory(tv -> {
+            TableRow<Order> row = new TableRow<>();
+            row.setOnMouseClicked(event -> {
+                if (event.getClickCount() == 2 && (!row.isEmpty())) {
+                    showOrderDetails(row.getItem());
+                }
+            });
+            return row;
+        });
+
+        return orderTable;
+    }
+
+    /**
+     * 创建日志区域
+     */
+    private VBox createLogsArea() {
+        VBox logsContainer = new VBox(10);
+        logsContainer.setPadding(new Insets(15));
+        logsContainer.setStyle("-fx-background-color: white; -fx-border-radius: 5px; -fx-background-radius: 5px;");
+
+        HBox logsHeader = new HBox(10);
+        logsHeader.setAlignment(Pos.CENTER_LEFT);
+
+        Label logsTitle = new Label("📋 系统日志");
+        logsTitle.setStyle("-fx-font-size: 16px; -fx-font-weight: bold;");
+
+        Button clearLogsBtn = new Button("清空日志");
+        clearLogsBtn.setOnAction(e -> logData.clear());
+
+        HBox.setHgrow(logsTitle, Priority.ALWAYS);
+        logsHeader.getChildren().addAll(logsTitle, clearLogsBtn);
+
+        // 日志列表
+        logList = new ListView<>(logData);
+        logList.setPrefHeight(200);
+        logList.setStyle("-fx-font-family: 'Monospace'; -fx-font-size: 12px;");
+
+        logsContainer.getChildren().addAll(logsHeader, logList);
+        return logsContainer;
+    }
+
+    /**
+     * 创建底部状态栏
+     */
+    private HBox createFooter() {
+        HBox footer = new HBox(10);
+        footer.setPadding(new Insets(10));
+        footer.setAlignment(Pos.CENTER);
+        footer.setStyle("-fx-background-color: #34495e; -fx-text-fill: white;");
+
+        Label statusLabel = new Label();
+        statusLabel.setStyle("-fx-text-fill: white;");
+        statusLabel.setText("最后更新: " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        statusLabel.setId("last-update-time");
+
+        ProgressIndicator refreshProgress = new ProgressIndicator();
+        refreshProgress.setVisible(false);
+        refreshProgress.setId("refresh-progress");
+
+        HBox.setHgrow(statusLabel, Priority.ALWAYS);
+        footer.getChildren().addAll(statusLabel, refreshProgress);
+
+        return footer;
+    }
+
+    // ==================== 事件处理方法 ====================
+
+    /**
+     * 设置事件处理器
+     */
+    private void setupEventHandlers() {
+        // 刷新按钮事件
+        refreshBtn.setOnAction(e -> refreshData());
+
+        // 系统控制按钮事件
+        startSystemBtn.setOnAction(e -> startSystem());
+        stopSystemBtn.setOnAction(e -> stopSystem());
+
+        // 搜索框事件
+        searchField.textProperty().addListener((observable, oldValue, newValue) -> {
+            filterTableData(newValue);
+        });
+    }
+
+    /**
+     * 刷新数据
+     */
+    private void refreshData() {
+        Platform.runLater(() -> {
+            showRefreshProgress(true);
+            loadAllData();
+            addLog("手动刷新数据完成");
+            showRefreshProgress(false);
+        });
+    }
+
+    /**
+     * 启动系统
+     */
+    private void startSystem() {
+        // 这里应该调用系统的启动方法
+        addLog("🚀 启动票务系统...");
+        startSystemBtn.setDisable(true);
+        stopSystemBtn.setDisable(false);
+        updateSystemStatus("运行中", "#2ecc71");
+        addLog("✅ 票务系统启动成功");
+    }
+
+    /**
+     * 停止系统
+     */
+    private void stopSystem() {
+        // 这里应该调用系统的停止方法
+        addLog("🛑 停止票务系统...");
+        stopSystemBtn.setDisable(true);
+        startSystemBtn.setDisable(false);
+        updateSystemStatus("已停止", "#e74c3c");
+        addLog("✅ 票务系统已停止");
+    }
+
+    /**
+     * 过滤表格数据
+     */
+    private void filterTableData(String filterText) {
+        if (filterText == null || filterText.isEmpty()) {
+            trainTable.setItems(trainData);
+            orderTable.setItems(orderData);
+            return;
+        }
+
+        // 过滤车次表格
+        FilteredList<Train> filteredTrains = new FilteredList<>(trainData);
+        filteredTrains.setPredicate(train ->
+                train.getTrainId().toLowerCase().contains(filterText.toLowerCase()) ||
+                        (train.getTrainName() != null && train.getTrainName().toLowerCase().contains(filterText.toLowerCase())) ||
+                        (train.getFromStation() != null && train.getFromStation().toLowerCase().contains(filterText.toLowerCase())) ||
+                        (train.getToStation() != null && train.getToStation().toLowerCase().contains(filterText.toLowerCase()))
+        );
+
+        // 过滤订单表格
+        FilteredList<Order> filteredOrders = new FilteredList<>(orderData);
+        filteredOrders.setPredicate(order ->
+                order.getOrderId().toLowerCase().contains(filterText.toLowerCase()) ||
+                        order.getTerminalId().toLowerCase().contains(filterText.toLowerCase()) ||
+                        (order.getRequest() != null && order.getRequest().getTrainId().toLowerCase().contains(filterText.toLowerCase())) ||
+                        order.getStatus().getDescription().toLowerCase().contains(filterText.toLowerCase())
+        );
+
+        trainTable.setItems(new SortedList<>(filteredTrains));
+        orderTable.setItems(new SortedList<>(filteredOrders));
+    }
+
+    // ==================== 数据加载和更新方法 ====================
+
+    /**
+     * 加载初始数据
+     */
+    private void loadInitialData() {
+        addLog("📊 初始化监控数据...");
+        loadAllData();
+        addLog("✅ 监控界面初始化完成");
+    }
+
+    /**
+     * 加载所有数据
+     */
+    private void loadAllData() {
+        try {
+            // 加载车次数据
+            List<Train> trains = ticketService.getAllTrains();
+            Platform.runLater(() -> {
+                trainData.setAll(trains);
+                updateTrainStats(trains.size());
+            });
+
+            // 加载订单数据
+            List<Order> allOrders = new ArrayList<>();
+            for (OrderStatus status : OrderStatus.values()) {
+                List<Order> orders = orderService.getOrdersByStatus(status);
+                if (orders != null) {
+                    allOrders.addAll(orders);
+                }
+            }
+            Platform.runLater(() -> {
+                orderData.setAll(allOrders);
+                updateOrderStats(allOrders.size());
+                updateOrderStatusChart();
+            });
+
+            // 更新性能数据
+            updatePerformanceData();
+
+            // 更新最后刷新时间
+            Platform.runLater(() -> {
+                Label lastUpdate = (Label) root.lookup("#last-update-time");
+                if (lastUpdate != null) {
+                    lastUpdate.setText("最后更新: " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+                }
+            });
+
+        } catch (Exception e) {
+            Platform.runLater(() -> {
+                addLog("❌ 数据加载失败: " + e.getMessage());
+            });
+        }
+    }
+
+    /**
+     * 更新车次统计
+     */
+    private void updateTrainStats(int trainCount) {
+        Platform.runLater(() -> {
+            Label statLabel = (Label) root.lookup("#stat-车次统计");
+            if (statLabel != null) {
+                statLabel.setText(String.valueOf(trainCount));
+            }
+        });
+    }
+
+    /**
+     * 更新订单统计
+     */
+    private void updateOrderStats(int orderCount) {
+        Platform.runLater(() -> {
+            Label statLabel = (Label) root.lookup("#stat-订单统计");
+            if (statLabel != null) {
+                statLabel.setText(String.valueOf(orderCount));
+            }
+
+            // 更新活跃订单数（待支付状态）
+            long activeOrders = orderData.stream()
+                    .filter(order -> order.getStatus() == OrderStatus.PENDING_PAYMENT)
+                    .count();
+
+            Label ticketStatLabel = (Label) root.lookup("#stat-票务统计");
+            if (ticketStatLabel != null) {
+                ticketStatLabel.setText(String.valueOf(activeOrders));
+            }
+        });
+    }
+
+    /**
+     * 更新订单状态图表
+     */
+    private void updateOrderStatusChart() {
+        Platform.runLater(() -> {
+            orderStatusChart.getData().clear();
+
+            Map<OrderStatus, Long> statusCounts = new HashMap<>();
+            for (Order order : orderData) {
+                statusCounts.merge(order.getStatus(), 1L, Long::sum);
+            }
+
+            for (Map.Entry<OrderStatus, Long> entry : statusCounts.entrySet()) {
+                PieChart.Data slice = new PieChart.Data(
+                        entry.getKey().getDescription() + " (" + entry.getValue() + ")",
+                        entry.getValue()
+                );
+                orderStatusChart.getData().add(slice);
+            }
+        });
+    }
+
+    /**
+     * 初始化性能数据
+     */
+    private void initializePerformanceData() {
+        Platform.runLater(() -> {
+            // 创建性能数据系列
+            XYChart.Series<String, Number> series = new XYChart.Series<>();
+
+            // 添加初始数据点
+            String[] timePoints = {"10:00", "10:01", "10:02", "10:03", "10:04"};
+            for (String time : timePoints) {
+                series.getData().add(new XYChart.Data<>(time, Math.random() * 100));
+            }
+
+            performanceChart.getData().add(series);
+        });
+    }
+
+    /**
+     * 更新性能数据
+     */
+    private void updatePerformanceData() {
+        Platform.runLater(() -> {
+            if (performanceChart.getData().isEmpty()) return;
+
+            XYChart.Series<String, Number> series = performanceChart.getData().get(0);
+
+            // 移除最旧的数据点（如果超过5个）
+            if (series.getData().size() > 5) {
+                series.getData().remove(0);
+            }
+
+            // 添加新的数据点
+            String currentTime = LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
+            double performanceValue = 80 + Math.random() * 20; // 模拟80-100%的性能
+
+            series.getData().add(new XYChart.Data<>(currentTime, performanceValue));
+
+            // 更新性能统计卡片
+            Label perfStatLabel = (Label) root.lookup("#stat-系统性能");
+            if (perfStatLabel != null) {
+                perfStatLabel.setText(String.format("%.0f%%", performanceValue));
+            }
+        });
+    }
+
+    /**
+     * 更新系统状态显示
+     */
+    private void updateSystemStatus(String status, String color) {
+        Platform.runLater(() -> {
+            Label statusLabel = (Label) root.lookup("#system-status");
+            if (statusLabel != null) {
+                statusLabel.setText(status);
+                statusLabel.setStyle("-fx-text-fill: " + color + "; -fx-font-weight: bold;");
+            }
+        });
+    }
+
+    /**
+     * 显示刷新进度
+     */
+    private void showRefreshProgress(boolean show) {
+        Platform.runLater(() -> {
+            ProgressIndicator progress = (ProgressIndicator) root.lookup("#refresh-progress");
+            if (progress != null) {
+                progress.setVisible(show);
+            }
+        });
+    }
+
+    // ==================== 详情弹窗方法 ====================
+
+    /**
+     * 显示车次详情
+     */
+    private void showTrainDetails(Train train) {
+        Stage detailStage = new Stage();
+        detailStage.setTitle("车次详情 - " + train.getTrainId());
+
+        VBox detailBox = new VBox(15);
+        detailBox.setPadding(new Insets(20));
+        detailBox.setAlignment(Pos.TOP_LEFT);
+
+        // 基本信息
+        Label titleLabel = new Label("车次基本信息");
+        titleLabel.setStyle("-fx-font-size: 18px; -fx-font-weight: bold;");
+
+        GridPane infoGrid = new GridPane();
+        infoGrid.setHgap(10);
+        infoGrid.setVgap(10);
+        infoGrid.setPadding(new Insets(10));
+
+        addGridRow(infoGrid, 0, "车次号:", train.getTrainId());
+        addGridRow(infoGrid, 1, "车次名称:", train.getTrainName() != null ? train.getTrainName() : "N/A");
+        addGridRow(infoGrid, 2, "始发站:", train.getFromStation() != null ? train.getFromStation() : "N/A");
+        addGridRow(infoGrid, 3, "终到站:", train.getToStation() != null ? train.getToStation() : "N/A");
+        addGridRow(infoGrid, 4, "发车时间:", train.getDepartureTime() != null ? train.getDepartureTime() : "N/A");
+        addGridRow(infoGrid, 5, "到达时间:", train.getArrivalTime() != null ? train.getArrivalTime() : "N/A");
+
+        // 余票信息
+        Label inventoryLabel = new Label("余票信息");
+        inventoryLabel.setStyle("-fx-font-size: 16px; -fx-font-weight: bold;");
+
+        VBox inventoryBox = new VBox(5);
+        if (train.getSeatInventory() != null && !train.getSeatInventory().isEmpty()) {
+            for (Map.Entry<String, Integer> entry : train.getSeatInventory().entrySet()) {
+                HBox seatRow = new HBox(10);
+                Label seatLabel = new Label(entry.getKey() + ":");
+                seatLabel.setStyle("-fx-font-weight: bold;");
+                Label countLabel = new Label(entry.getValue() + " 张");
+                seatRow.getChildren().addAll(seatLabel, countLabel);
+                inventoryBox.getChildren().add(seatRow);
+            }
+        } else {
+            inventoryBox.getChildren().add(new Label("暂无余票信息"));
+        }
+
+        detailBox.getChildren().addAll(titleLabel, infoGrid, inventoryLabel, inventoryBox);
+
+        Scene scene = new Scene(detailBox, 400, 400);
+        detailStage.setScene(scene);
+        detailStage.show();
+
+        addLog("查看车次详情: " + train.getTrainId());
+    }
+
+    /**
+     * 显示订单详情
+     */
+    private void showOrderDetails(Order order) {
+        Stage detailStage = new Stage();
+        detailStage.setTitle("订单详情 - " + order.getOrderId());
+
+        VBox detailBox = new VBox(15);
+        detailBox.setPadding(new Insets(20));
+        detailBox.setAlignment(Pos.TOP_LEFT);
+
+        // 基本信息
+        Label titleLabel = new Label("订单详细信息");
+        titleLabel.setStyle("-fx-font-size: 18px; -fx-font-weight: bold;");
+
+        GridPane infoGrid = new GridPane();
+        infoGrid.setHgap(10);
+        infoGrid.setVgap(10);
+        infoGrid.setPadding(new Insets(10));
+
+        addGridRow(infoGrid, 0, "订单ID:", order.getOrderId());
+        addGridRow(infoGrid, 1, "终端ID:", order.getTerminalId());
+        addGridRow(infoGrid, 2, "订单状态:", order.getStatus().getDescription());
+        addGridRow(infoGrid, 3, "创建时间:", order.getCreateTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        addGridRow(infoGrid, 4, "订单金额:", String.format("¥%.2f", order.getTotalAmount()));
+
+        if (order.getRequest() != null) {
+            addGridRow(infoGrid, 5, "车次号:", order.getRequest().getTrainId());
+            addGridRow(infoGrid, 6, "席位类型:", order.getRequest().getSeatType());
+            addGridRow(infoGrid, 7, "购票人数:", String.valueOf(order.getRequest().getPassengerCount()));
+        }
+
+        if (order.getPayTime() != null) {
+            addGridRow(infoGrid, 8, "支付时间:", order.getPayTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        }
+
+        if (order.getLockTimeout() != null) {
+            addGridRow(infoGrid, 9, "锁票超时:", order.getLockTimeout().format(DateTimeFormatter.ofPattern("HH:mm:ss")));
+        }
+
+        detailBox.getChildren().addAll(titleLabel, infoGrid);
+
+        Scene scene = new Scene(detailBox, 500, 400);
+        detailStage.setScene(scene);
+        detailStage.show();
+
+        addLog("查看订单详情: " + order.getOrderId());
+    }
+
+    /**
+     * 添加网格行
+     */
+    private void addGridRow(GridPane grid, int row, String label, String value) {
+        Label keyLabel = new Label(label);
+        keyLabel.setStyle("-fx-font-weight: bold;");
+        Label valueLabel = new Label(value);
+
+        grid.add(keyLabel, 0, row);
+        grid.add(valueLabel, 1, row);
+    }
+
+    // ==================== 日志管理方法 ====================
+
+    /**
+     * 添加日志
+     */
+    private void addLog(String message) {
+        Platform.runLater(() -> {
+            String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
+            logData.add("[" + timestamp + "] " + message);
+
+            // 自动滚动到最后
+            logList.scrollTo(logData.size() - 1);
+
+            // 限制日志数量
+            if (logData.size() > 100) {
+                logData.remove(0, 50);
+            }
+        });
+    }
+
+    // ==================== 定时任务管理 ====================
+
+    /**
+     * 启动自动刷新
+     */
+    private void startAutoRefresh() {
+        // 使用Timeline进行UI线程安全的定时刷新
+        autoRefreshTimeline = new Timeline(
+                new javafx.animation.KeyFrame(
+                        Duration.seconds(AppConfig.Business.UI_REFRESH_INTERVAL),
+                        e -> refreshData()
+                )
+        );
+        autoRefreshTimeline.setCycleCount(javafx.animation.Animation.INDEFINITE);
+        autoRefreshTimeline.play();
+
+        addLog("🔄 自动刷新已启动 (" + AppConfig.Business.UI_REFRESH_INTERVAL + "秒间隔)");
+    }
+
+    /**
+     * 清理资源
+     */
+    private void cleanup() {
+        if (autoRefreshTimeline != null) {
+            autoRefreshTimeline.stop();
+        }
+        if (scheduler != null) {
+            scheduler.shutdown();
+        }
+        addLog("🔚 监控界面关闭");
+        System.out.println("票务系统监控界面已关闭");
+    }
+
+    // ==================== 主程序入口 ====================
+
+    public static void main(String[] args) {
+        launch(args);
+    }
 }

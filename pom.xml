@@ -32,7 +32,7 @@
         <!-- 依赖版本管理 -->
         <jackson.version>2.15.2</jackson.version>
         <slf4j.version>2.0.7</slf4j.version>
-        <javafx.version>21.0.3</javafx.version>
+        <javafx.version>21.0.9</javafx.version>
         <junit.version>5.9.2</junit.version>
 
         <!-- 插件版本管理 -->
@@ -109,7 +109,7 @@
                         <target>21</target>
                         <encoding>UTF-8</encoding>
                         <!-- 启用预览特性（如果使用虚拟线程等预览功能） -->
-                        <compilerArgs>--enable-preview</compilerArgs>
+<!--                        <compilerArgs>&#45;&#45;enable-preview</compilerArgs>-->
                     </configuration>
                 </plugin>
 
@@ -118,9 +118,9 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-surefire-plugin</artifactId>
                     <version>${maven.surefire.plugin.version}</version>
-                    <configuration>
-                        <argLine>--enable-preview</argLine>
-                    </configuration>
+<!--                    <configuration>-->
+<!--                        <argLine>&#45;&#45;enable-preview</argLine>-->
+<!--                    </configuration>-->
                 </plugin>
             </plugins>
         </pluginManagement>
