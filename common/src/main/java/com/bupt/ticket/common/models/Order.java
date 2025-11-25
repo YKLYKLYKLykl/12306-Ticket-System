@@ -3,6 +3,7 @@ package com.bupt.ticket.common.models;
 import com.bupt.ticket.common.constants.OrderStatus;
 
 import java.io.Serializable;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -80,6 +81,75 @@ public class Order implements Serializable {
 
     public boolean canBeCancelled() {
         return status == OrderStatus.PENDING_PAYMENT || status == OrderStatus.REQUESTING;
+    }
+
+    // ==================== 新增支付超时处理逻辑 ====================
+
+    /**
+     * 获取剩余支付时间（秒）
+     */
+    public long getRemainingPaymentSeconds() {
+        if (lockTimeout == null || status != OrderStatus.PENDING_PAYMENT) {
+            return 0;
+        }
+        Duration duration = Duration.between(LocalDateTime.now(), lockTimeout);
+        return Math.max(0, duration.getSeconds());
+    }
+
+    /**
+     * 自动处理超时
+     * @return 是否发生了超时处理
+     */
+    public boolean processTimeout() {
+        if (isLockExpired() && status == OrderStatus.PENDING_PAYMENT) {
+            this.status = OrderStatus.TIMEOUT;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * 检查订单是否可以退票
+     */
+    public boolean canBeRefunded() {
+        return status == OrderStatus.PAID;
+    }
+
+    /**
+     * 检查订单是否已完成（不可再操作）
+     */
+    public boolean isFinal() {
+        return status == OrderStatus.REFUNDED ||
+                status == OrderStatus.REFUND_REJECTED ||
+                status == OrderStatus.TIMEOUT ||
+                status == OrderStatus.CANCELLED;
+    }
+
+    /**
+     * 获取订单状态描述
+     */
+    public String getStatusDescription() {
+        switch (status) {
+            case READY: return "就绪状态";
+            case REQUESTING: return "请求中";
+            case PENDING_PAYMENT: return "待支付";
+            case PAID: return "已支付";
+            case CANCELLED: return "已取消";
+            case TIMEOUT: return "已超时";
+            case REFUNDING: return "退票中";
+            case REFUNDED: return "已退票";
+            case REFUND_REJECTED: return "退票被拒";
+            default: return "未知状态";
+        }
+    }
+
+    /**
+     * 获取格式化后的超时时间
+     */
+    public String getFormattedTimeout() {
+        return lockTimeout != null ?
+                lockTimeout.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")) :
+                "未设置";
     }
 
     @Override

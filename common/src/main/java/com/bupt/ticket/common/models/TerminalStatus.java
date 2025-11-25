@@ -4,6 +4,7 @@ import com.bupt.ticket.common.constants.OrderStatus;
 
 import java.io.Serializable;
 import java.time.LocalDateTime;
+import java.time.Duration;
 
 /**
  * 终端状态信息模型 - 对应PDF中的监控要求
@@ -79,9 +80,43 @@ public class TerminalStatus implements Serializable {
         return LocalDateTime.now().minusSeconds(60).isAfter(lastHeartbeat);
     }
 
+
+
+
+
+
+
+    /**
+     * 开始处理新订单
+     */
+    public void startNewOrder(String orderId) {
+        this.currentOrderId = orderId;
+        this.currentOrderState = OrderStatus.REQUESTING;
+    }
+
+    /**
+     * 更新订单状态
+     */
+    public void updateOrderState(OrderStatus newState) {
+        this.currentOrderState = newState;
+        if (newState == OrderStatus.PAID || newState == OrderStatus.CANCELLED || newState == OrderStatus.TIMEOUT) {
+            this.incrementProcessedOrders();
+            this.currentOrderId = null;    // 订单完成，清空当前订单
+            this.currentOrderState = null;
+        }
+    }
+
+    /**
+     * 获取终端运行时长（分钟）
+     */
+    public long getUptimeMinutes() {
+        if (startTime == null) return 0;
+        return Duration.between(startTime, LocalDateTime.now()).toMinutes();
+    }
+
     @Override
     public String toString() {
-        return String.format("TerminalStatus{id='%s', type='%s', online=%s, orderState=%s}",
-                terminalId, terminalType, isOnline, currentOrderState);
+        return String.format("TerminalStatus{id='%s', type='%s', online=%s, processed=%d, uptime=%dmin}",
+                terminalId, terminalType, isOnline, processedOrders, getUptimeMinutes());
     }
 }
