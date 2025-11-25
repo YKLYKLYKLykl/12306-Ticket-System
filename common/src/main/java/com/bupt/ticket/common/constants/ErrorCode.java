@@ -19,6 +19,14 @@ public enum ErrorCode {
     ORDER_ALREADY_PAID(2004, "订单已支付"),
     ORDER_EXPIRED(2005, "订单已过期"),
 
+    // ==================== 新增改签相关错误码 ====================
+    CHANGE_NOT_ALLOWED(2006, "订单不允许改签"),
+    CHANGE_TIME_EXPIRED(2007, "改签时间已过"),
+    TARGET_TRAIN_FULL(2008, "目标车次已满座"),
+    SAME_TRAIN_CHANGE(2009, "不能改签到同一车次"),
+    CHANGE_SEAT_UNAVAILABLE(2010, "目标车次座位不足"),
+    ORIGINAL_TICKET_RELEASED(2011, "原车票释放失败"),
+
     // 系统错误
     SYSTEM_ERROR(3001, "系统内部错误"),
     NETWORK_ERROR(3002, "网络通信错误"),
@@ -52,6 +60,7 @@ public enum ErrorCode {
         }
         return SYSTEM_ERROR;
     }
+
     /**
      * 根据异常创建错误响应消息
      */

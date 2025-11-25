@@ -1,17 +1,49 @@
 package com.bupt.ticket.terminal;
 
-//TIP 要<b>运行</b>代码，请按 <shortcut actionId="Run"/> 或
-// 点击装订区域中的 <icon src="AllIcons.Actions.Execute"/> 图标。
-public class TicketTerminal {
-    public static void main(String[] args) {
-        //TIP 当文本光标位于高亮显示的文本处时按 <shortcut actionId="ShowIntentionActions"/>
-        // 查看 IntelliJ IDEA 建议如何修正。
-        System.out.printf("Hello and welcome!");
+import com.bupt.ticket.terminal.config.TerminalConfig;
+import com.bupt.ticket.terminal.ui.TerminalApp;
+import javafx.application.Application;
 
-        for (int i = 1; i <= 5; i++) {
-            //TIP 按 <shortcut actionId="Debug"/> 开始调试代码。我们已经设置了一个 <icon src="AllIcons.Debugger.Db_set_breakpoint"/> 断点
-            // 但您始终可以通过按 <shortcut actionId="ToggleLineBreakpoint"/> 添加更多断点。
-            System.out.println("i = " + i);
+/**
+ * 购票终端系统主入口 - 进程2
+ * 适配JavaFX版本
+ */
+public class TicketTerminal {
+
+    public static void main(String[] args) {
+        try {
+            // 验证配置
+            if (!TerminalConfig.validateConfig()) {
+                System.err.println("❌ 终端配置无效，请检查配置！");
+                return;
+            }
+
+            // 打印启动信息
+            printStartupInfo();
+
+            // 启动JavaFX应用程序
+            System.out.println("🚀 启动JavaFX用户界面...");
+            Application.launch(TerminalApp.class, args);
+
+        } catch (Exception e) {
+            System.err.println("❌ 终端系统启动失败: " + e.getMessage());
+            e.printStackTrace();
         }
+    }
+
+    private static void printStartupInfo() {
+        System.out.println("\n" +
+                "╔══════════════════════════════════════════╗\n" +
+                "║          购票终端系统启动               ║\n" +
+                "║         Ticket Terminal System          ║\n" +
+                "╚══════════════════════════════════════════╝\n");
+        System.out.println("终端ID: " + TerminalConfig.TERMINAL_ID);
+        System.out.println("终端类型: " + TerminalConfig.TERMINAL_TYPE.getDescription());
+        System.out.println("运行模式: " + TerminalConfig.getRunModeDescription());
+        System.out.println("核心服务器: " + TerminalConfig.getCoreServerHost() + ":" + TerminalConfig.getCoreServerPort());
+        System.out.println("启动时间: " + java.time.LocalDateTime.now());
+        System.out.println("JavaFX版本: " + System.getProperty("javafx.version", "未知"));
+        System.out.println("Java版本: " + System.getProperty("java.version"));
+        System.out.println("==========================================\n");
     }
 }

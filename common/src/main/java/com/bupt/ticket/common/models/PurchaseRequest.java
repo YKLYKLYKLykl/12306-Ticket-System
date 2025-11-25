@@ -5,6 +5,13 @@ import com.bupt.ticket.common.config.AppConfig;
 import java.io.Serializable;
 import java.util.List;
 
+// 在 PurchaseRequest.java 中添加以下方法
+
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+
+
 /**
  * 购票请求模型 - 对应PDF中的购票参数要求
  */
@@ -54,14 +61,17 @@ public class PurchaseRequest implements Serializable {
     public String getContactInfo() { return contactInfo; }
     public void setContactInfo(String contactInfo) { this.contactInfo = contactInfo; }
 
-    // 验证方法
+    // 在验证方法中添加日期验证
     public boolean isValid() {
         return terminalId != null && !terminalId.trim().isEmpty() &&
                 trainId != null && !trainId.trim().isEmpty() &&
+                travelDate != null && !travelDate.trim().isEmpty() &&
+                isValidTravelDate() &&
                 seatType != null && !seatType.trim().isEmpty() &&
                 passengerCount >= AppConfig.Business.MIN_PASSENGERS &&
                 passengerCount <= AppConfig.Business.MAX_PASSENGERS;
     }
+
 
     public String getValidationError() {
         if (terminalId == null || terminalId.trim().isEmpty()) {
@@ -69,6 +79,12 @@ public class PurchaseRequest implements Serializable {
         }
         if (trainId == null || trainId.trim().isEmpty()) {
             return "车次号不能为空";
+        }
+        if (travelDate == null || travelDate.trim().isEmpty()) {
+            return "乘车日期不能为空";
+        }
+        if (!isValidTravelDate()) {
+            return "乘车日期格式错误或已过期，请使用YYYY-MM-DD格式";
         }
         if (seatType == null || seatType.trim().isEmpty()) {
             return "席位类型不能为空";
@@ -81,6 +97,45 @@ public class PurchaseRequest implements Serializable {
         }
         return null;
     }
+
+
+    /**
+     * 验证乘车日期是否有效
+     */
+    public boolean isValidTravelDate() {
+        if (travelDate == null || travelDate.trim().isEmpty()) {
+            return false;
+        }
+
+        try {
+            DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+            LocalDate date = LocalDate.parse(travelDate.trim(), formatter);
+            LocalDate today = LocalDate.now();
+
+            // 乘车日期不能早于今天
+            return !date.isBefore(today);
+        } catch (DateTimeParseException e) {
+            return false;
+        }
+    }
+
+    /**
+     * 获取格式化的乘车日期
+     */
+    public String getFormattedTravelDate() {
+        if (isValidTravelDate()) {
+            try {
+                DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+                LocalDate date = LocalDate.parse(travelDate.trim(), formatter);
+                return date.format(DateTimeFormatter.ofPattern("yyyy年MM月dd日"));
+            } catch (Exception e) {
+                return travelDate;
+            }
+        }
+        return travelDate;
+    }
+
+
 
     @Override
     public String toString() {
