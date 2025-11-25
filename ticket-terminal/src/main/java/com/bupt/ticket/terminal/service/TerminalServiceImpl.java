@@ -1,4 +1,547 @@
 package com.bupt.ticket.terminal.service;
 
-public class TerminalServiceImpl {
+import com.bupt.ticket.common.constants.OrderStatus;
+import com.bupt.ticket.common.models.*;
+import com.bupt.ticket.common.constants.MessageType;
+import com.bupt.ticket.common.constants.ErrorCode;
+import com.bupt.ticket.common.exception.TicketSystemException;
+import com.bupt.ticket.terminal.socket.TerminalServiceSocketAdapter;
+import com.bupt.ticket.terminal.config.TerminalConfig;
+
+import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * 终端服务实现类
+ */
+public class TerminalServiceImpl implements TerminalService {
+
+    private final TerminalServiceSocketAdapter socketAdapter;
+    private final Map<String, Train> trainCache;
+    private TerminalStatus terminalStatus;
+
+    public TerminalServiceImpl() {
+        this.socketAdapter = new TerminalServiceSocketAdapter();
+        this.trainCache = new HashMap<>();
+        initializeTerminalStatus();
+    }
+
+    private void initializeTerminalStatus() {
+        this.terminalStatus = new TerminalStatus();
+        this.terminalStatus.setTerminalId(TerminalConfig.TERMINAL_ID);
+        this.terminalStatus.setTerminalType(TerminalConfig.TERMINAL_TYPE.name());
+        this.terminalStatus.setOnline(false);
+        this.terminalStatus.setStartTime(java.time.LocalDateTime.now());
+    }
+
+    @Override
+    public boolean registerTerminal() {
+        try {
+            SocketMessage request = new SocketMessage(
+                    MessageType.TERMINAL_REGISTER,
+                    terminalStatus,
+                    TerminalConfig.TERMINAL_ID,
+                    "ticket-core"
+            );
+
+            SocketMessage response = socketAdapter.sendRequest(request);
+            if (!response.isError()) {
+                terminalStatus.setOnline(true);
+                terminalStatus.updateHeartbeat();
+                System.out.println("✅ 终端注册成功");
+                return true;
+            }
+        } catch (Exception e) {
+            System.out.println("❌ 终端注册失败: " + e.getMessage());
+        }
+        return false;
+    }
+
+    @Override
+    public List<Train> refreshTrainList() {
+        try {
+            SocketMessage request = new SocketMessage(
+                    MessageType.QUERY_TRAIN_LIST,
+                    null,
+                    TerminalConfig.TERMINAL_ID,
+                    "ticket-core"
+            );
+
+            SocketMessage response = socketAdapter.sendRequest(request);
+
+            if (response.isError()) {
+                throw new TicketSystemException(ErrorCode.SYSTEM_ERROR, "获取车次列表失败");
+            }
+
+            @SuppressWarnings("unchecked")
+            List<Train> trains = (List<Train>) response.getData();
+
+            // 更新缓存
+            updateTrainCache(trains);
+
+            System.out.println("✅ 刷新车次列表成功，数量: " + trains.size());
+            return trains;
+
+        } catch (Exception e) {
+            System.out.println("❌ 刷新车次列表失败: " + e.getMessage());
+            throw new TicketSystemException(ErrorCode.NETWORK_ERROR, "获取车次信息失败，请检查网络连接", e);
+        }
+    }
+
+    @Override
+    public LockResult lockTickets(PurchaseRequest request) {
+        // 参数验证
+        if (!request.isValid()) {
+            String errorMsg = request.getValidationError();
+            System.out.println("❌ 购票参数验证失败: " + errorMsg);
+            return LockResult.failure(errorMsg, ErrorCode.INVALID_PASSENGER_COUNT.name());
+        }
+
+        request.setTerminalId(TerminalConfig.TERMINAL_ID);
+
+        try {
+            SocketMessage message = new SocketMessage(
+                    MessageType.LOCK_TICKET_REQUEST,
+                    request,
+                    TerminalConfig.TERMINAL_ID,
+                    "ticket-core"
+            );
+
+            SocketMessage response = socketAdapter.sendRequest(message);
+            LockResult result = (LockResult) response.getData();
+
+            if (result.isSuccess()) {
+                System.out.println("✅ 锁票成功 - 车次:" + request.getTrainId() + ", 订单:" + result.getOrderId());
+            } else {
+                System.out.println("❌ 锁票失败 - 车次:" + request.getTrainId() + ", 原因:" + result.getMessage());
+            }
+
+            return result;
+
+        } catch (Exception e) {
+            System.out.println("❌ 锁票请求失败: " + e.getMessage());
+            return LockResult.failure("锁票请求失败: " + e.getMessage(), ErrorCode.NETWORK_ERROR.name());
+        }
+    }
+
+    @Override
+    public boolean confirmPurchase(String orderId) {
+        try {
+            System.out.println("💰 开始处理支付确认，订单号: " + orderId);
+
+            // 首先查询当前订单状态
+            Order currentOrder = queryOrderStatus(orderId);
+            if (currentOrder == null) {
+                System.out.println("❌ 支付确认失败 - 订单不存在: " + orderId);
+                return false;
+            }
+
+            System.out.println("🔍 支付前订单状态: " + currentOrder.getStatusDescription());
+
+            // 检查订单状态是否允许支付
+            if (currentOrder.getStatus() != OrderStatus.PENDING_PAYMENT) {
+                System.out.println("❌ 支付确认失败 - 订单状态不允许支付: " + currentOrder.getStatusDescription());
+                return false;
+            }
+
+            // 检查是否已超时
+            if (currentOrder.isLockExpired()) {
+                System.out.println("❌ 支付确认失败 - 订单已超时");
+                return false;
+            }
+
+            Map<String, String> paymentData = new HashMap<>();
+            paymentData.put("orderId", orderId);
+            paymentData.put("paymentTime", java.time.LocalDateTime.now().toString());
+            paymentData.put("terminalId", TerminalConfig.TERMINAL_ID);
+            paymentData.put("paymentMethod", "在线支付");
+
+            SocketMessage message = new SocketMessage(
+                    MessageType.CONFIRM_PURCHASE,
+                    paymentData,
+                    TerminalConfig.TERMINAL_ID,
+                    "ticket-core"
+            );
+
+            System.out.println("📤 发送支付确认请求...");
+            SocketMessage response = socketAdapter.sendRequest(message);
+
+            // 详细的响应检查
+            if (response == null) {
+                System.out.println("❌ 支付确认响应为null");
+                return false;
+            }
+
+            if (response.isError()) {
+                System.out.println("❌ 支付确认响应包含错误: " + response.getData());
+                return false;
+            }
+
+            Object responseData = response.getData();
+            System.out.println("📥 支付确认响应数据: " + responseData);
+            System.out.println("📥 支付确认响应数据类型: " + (responseData != null ? responseData.getClass().getName() : "null"));
+
+            boolean success;
+            if (responseData instanceof Boolean) {
+                success = (Boolean) responseData;
+            } else if (responseData instanceof String) {
+                success = Boolean.parseBoolean((String) responseData);
+            } else {
+                System.out.println("❌ 支付确认响应数据类型不支持: " + responseData);
+                success = false;
+            }
+
+            if (success) {
+                System.out.println("✅ 确认购票成功 - 订单:" + orderId);
+
+                // 支付成功后立即查询订单状态确认
+                try {
+                    Thread.sleep(500); // 等待一下让服务端处理完成
+                    Order updatedOrder = queryOrderStatus(orderId);
+                    if (updatedOrder != null) {
+                        System.out.println("🔍 支付后订单状态确认: " + updatedOrder.getStatusDescription());
+                        if (updatedOrder.getStatus() == OrderStatus.PAID) {
+                            System.out.println("🎉 购票流程完成! 订单状态已更新为已支付");
+                        } else {
+                            System.out.println("⚠️ 支付后订单状态未正确更新，当前状态: " + updatedOrder.getStatusDescription());
+                        }
+                    } else {
+                        System.out.println("⚠️ 支付后订单查询返回null");
+                    }
+                } catch (Exception e) {
+                    System.out.println("⚠️ 支付后状态查询失败: " + e.getMessage());
+                }
+            } else {
+                System.out.println("❌ 确认购票失败 - 订单:" + orderId);
+            }
+
+            return success;
+
+        } catch (Exception e) {
+            System.out.println("❌ 确认购票请求失败: " + e.getMessage());
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    @Override
+    public boolean cancelOrder(String orderId) {
+        try {
+            Map<String, String> cancelData = new HashMap<>();
+            cancelData.put("orderId", orderId);
+
+            SocketMessage message = new SocketMessage(
+                    MessageType.CANCEL_ORDER,
+                    cancelData,
+                    TerminalConfig.TERMINAL_ID,
+                    "ticket-core"
+            );
+
+            SocketMessage response = socketAdapter.sendRequest(message);
+            boolean success = (Boolean) response.getData();
+
+            if (success) {
+                System.out.println("✅ 取消订单成功 - 订单:" + orderId);
+            } else {
+                System.out.println("❌ 取消订单失败 - 订单:" + orderId);
+            }
+
+            return success;
+        } catch (Exception e) {
+            System.out.println("❌ 取消订单请求失败: " + e.getMessage());
+            return false;
+        }
+    }
+
+    @Override
+    public Order queryOrderStatus(String orderId) {
+        try {
+            System.out.println("🔍 查询订单状态，订单号: " + orderId);
+
+            Map<String, String> query = new HashMap<>();
+            query.put("orderId", orderId);
+            query.put("terminalId", TerminalConfig.TERMINAL_ID);
+
+            SocketMessage request = new SocketMessage(
+                    MessageType.QUERY_ORDER_STATUS,
+                    query,
+                    TerminalConfig.TERMINAL_ID,
+                    "ticket-core"
+            );
+
+            SocketMessage response = socketAdapter.sendRequest(request);
+
+            if (response == null) {
+                System.out.println("❌ 订单状态查询响应为null");
+                return null;
+            }
+
+            if (response.isError()) {
+                System.out.println("❌ 订单状态查询响应包含错误: " + response.getData());
+                return null;
+            }
+
+            Order order = (Order) response.getData();
+            if (order != null) {
+                System.out.println("✅ 订单状态查询成功 - 订单:" + orderId + " 状态:" + order.getStatusDescription());
+            } else {
+                System.out.println("⚠️ 订单状态查询返回null");
+            }
+
+            return order;
+        } catch (Exception e) {
+            System.out.println("❌ 查询订单状态失败: " + e.getMessage());
+            e.printStackTrace();
+            throw new TicketSystemException(ErrorCode.NETWORK_ERROR, "查询订单状态失败", e);
+        }
+    }
+
+    @Override
+    public boolean sendHeartbeat() {
+        try {
+            SocketMessage request = new SocketMessage(
+                    MessageType.HEARTBEAT,
+                    null,
+                    TerminalConfig.TERMINAL_ID,
+                    "ticket-core"
+            );
+
+            socketAdapter.sendRequest(request);
+            terminalStatus.updateHeartbeat();
+            return true;
+        } catch (Exception e) {
+            terminalStatus.setOnline(false);
+            System.out.println("⚠️ 心跳发送失败: " + e.getMessage());
+            return false;
+        }
+    }
+
+    @Override
+    public Train queryTrainDetail(String trainId) {
+        return trainCache.get(trainId);
+    }
+
+    @Override
+    public TerminalStatus getTerminalStatus() {
+        return terminalStatus;
+    }
+
+    @Override
+    public boolean checkSystemHealth() {
+        return terminalStatus.isOnline() && !terminalStatus.isHeartbeatTimeout();
+    }
+
+    @Override
+    public boolean unregisterTerminal() {
+        try {
+            SocketMessage request = new SocketMessage(
+                    MessageType.TERMINAL_UNREGISTER,
+                    null,
+                    TerminalConfig.TERMINAL_ID,
+                    "ticket-core"
+            );
+
+            SocketMessage response = socketAdapter.sendRequest(request);
+            if (!response.isError()) {
+                terminalStatus.setOnline(false);
+                System.out.println("✅ 终端注销成功");
+                return true;
+            }
+        } catch (Exception e) {
+            System.out.println("❌ 终端注销失败: " + e.getMessage());
+        }
+        return false;
+    }
+
+    // ==================== 新增退票相关方法实现 ====================
+
+    @Override
+    public RefundResult applyRefund(String orderId, String refundReason) {
+        try {
+            Map<String, String> refundData = new HashMap<>();
+            refundData.put("orderId", orderId);
+            refundData.put("refundReason", refundReason);
+            refundData.put("refundTime", java.time.LocalDateTime.now().toString());
+
+            SocketMessage request = new SocketMessage(
+                    MessageType.REFUND_REQUEST,
+                    refundData,
+                    TerminalConfig.TERMINAL_ID,
+                    "ticket-core"
+            );
+
+            SocketMessage response = socketAdapter.sendRequest(request);
+            RefundResult result = (RefundResult) response.getData();
+
+            if (result.isSuccess()) {
+                System.out.println("✅ 退票申请成功 - 订单:" + orderId + ", 退款单号:" + result.getRefundId());
+            } else {
+                System.out.println("❌ 退票申请失败 - 订单:" + orderId + ", 原因:" + result.getMessage());
+            }
+
+            return result;
+
+        } catch (Exception e) {
+            System.out.println("❌ 退票申请请求失败: " + e.getMessage());
+            return new RefundResult(false, "退票申请失败: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public RefundPolicy queryRefundPolicy(String orderId) {
+        try {
+            Map<String, String> queryData = new HashMap<>();
+            queryData.put("orderId", orderId);
+
+            SocketMessage request = new SocketMessage(
+                    MessageType.QUERY_REFUND_POLICY,
+                    queryData,
+                    TerminalConfig.TERMINAL_ID,
+                    "ticket-core"
+            );
+
+            SocketMessage response = socketAdapter.sendRequest(request);
+            RefundPolicy policy = (RefundPolicy) response.getData();
+
+            System.out.println("✅ 查询退票策略成功 - 订单:" + orderId);
+            return policy;
+
+        } catch (Exception e) {
+            System.out.println("❌ 查询退票策略失败: " + e.getMessage());
+            // 返回默认退票策略
+            return new RefundPolicy(true, "发车前2小时", 0.2, "默认退票规则");
+        }
+    }
+
+    @Override
+    public List<Order> getRefundableOrders() {
+        try {
+            SocketMessage request = new SocketMessage(
+                    MessageType.QUERY_REFUNDABLE_ORDERS,
+                    null,
+                    TerminalConfig.TERMINAL_ID,
+                    "ticket-core"
+            );
+
+            SocketMessage response = socketAdapter.sendRequest(request);
+
+            @SuppressWarnings("unchecked")
+            List<Order> refundableOrders = (List<Order>) response.getData();
+
+            System.out.println("✅ 查询可退票订单成功，数量: " + refundableOrders.size());
+            return refundableOrders;
+
+        } catch (Exception e) {
+            System.out.println("❌ 查询可退票订单失败: " + e.getMessage());
+            throw new TicketSystemException(ErrorCode.NETWORK_ERROR, "查询可退票订单失败", e);
+        }
+    }
+
+    @Override
+    public boolean cancelRefund(String refundId) {
+        try {
+            Map<String, String> cancelData = new HashMap<>();
+            cancelData.put("refundId", refundId);
+
+            SocketMessage request = new SocketMessage(
+                    MessageType.CANCEL_REFUND,
+                    cancelData,
+                    TerminalConfig.TERMINAL_ID,
+                    "ticket-core"
+            );
+
+            SocketMessage response = socketAdapter.sendRequest(request);
+            boolean success = (Boolean) response.getData();
+
+            if (success) {
+                System.out.println("✅ 取消退票申请成功 - 退款单号:" + refundId);
+            } else {
+                System.out.println("❌ 取消退票申请失败 - 退款单号:" + refundId);
+            }
+
+            return success;
+
+        } catch (Exception e) {
+            System.out.println("❌ 取消退票申请请求失败: " + e.getMessage());
+            return false;
+        }
+    }
+
+    private void updateTrainCache(List<Train> trains) {
+        trainCache.clear();
+        for (Train train : trains) {
+            trainCache.put(train.getTrainId(), train);
+        }
+    }
+
+    // 在 TerminalServiceImpl.java 中添加按日期查询的方法
+    @Override
+    public List<Train> queryTrainsByDate(String travelDate) {
+        try {
+            Map<String, String> queryData = new HashMap<>();
+            queryData.put("travelDate", travelDate);
+            queryData.put("terminalId", TerminalConfig.TERMINAL_ID);
+
+            SocketMessage request = new SocketMessage(
+                    MessageType.QUERY_TRAINS_BY_DATE,
+                    queryData,
+                    TerminalConfig.TERMINAL_ID,
+                    "ticket-core"
+            );
+
+            SocketMessage response = socketAdapter.sendRequest(request);
+
+            if (response.isError()) {
+                throw new TicketSystemException(ErrorCode.SYSTEM_ERROR, "按日期查询车次失败");
+            }
+
+            @SuppressWarnings("unchecked")
+            List<Train> trains = (List<Train>) response.getData();
+
+            // 更新缓存
+            updateTrainCache(trains);
+
+            System.out.println("✅ 按日期查询车次成功 - 日期:" + travelDate + " 数量:" + trains.size());
+            return trains;
+
+        } catch (Exception e) {
+            System.out.println("❌ 按日期查询车次失败: " + e.getMessage());
+            throw new TicketSystemException(ErrorCode.NETWORK_ERROR, "查询车次信息失败，请检查网络连接", e);
+        }
+    }
+
+    @Override
+    public List<Order> getAllOrdersByTerminal(String terminalId) throws Exception {
+        try {
+            Map<String, String> queryData = new HashMap<>();
+            queryData.put("terminalId", terminalId);
+
+            SocketMessage request = new SocketMessage(
+                    MessageType.QUERY_ORDERS_BY_TERMINAL,
+                    queryData,
+                    TerminalConfig.TERMINAL_ID,
+                    "ticket-core"
+            );
+
+            SocketMessage response = socketAdapter.sendRequest(request);
+
+            if (response.isError()) {
+                throw new TicketSystemException(ErrorCode.SYSTEM_ERROR, "查询订单列表失败: " + response.getData());
+            }
+
+            @SuppressWarnings("unchecked")
+            List<Order> orders = (List<Order>) response.getData();
+
+            System.out.println("✅ 查询终端订单列表成功 - 终端:" + terminalId + " 数量:" + orders.size());
+            return orders;
+
+        } catch (Exception e) {
+            System.out.println("❌ 查询终端订单列表失败: " + e.getMessage());
+            throw new TicketSystemException(ErrorCode.NETWORK_ERROR, "查询订单列表失败，请检查网络连接", e);
+        }
+    }
+
+
+
 }

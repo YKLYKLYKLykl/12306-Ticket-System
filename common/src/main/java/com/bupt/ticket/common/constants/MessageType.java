@@ -18,12 +18,22 @@ public enum MessageType {
     QUERY_ORDER_STATUS,        // 查询订单状态
     REFRESH_TICKET_INFO,       // 刷新票务信息
 
+    // ==================== 新增退票相关消息类型 ====================
+    REFUND_REQUEST,            // 退票申请
+    QUERY_REFUND_POLICY,       // 查询退票策略
+    QUERY_REFUNDABLE_ORDERS,   // 查询可退票订单
+    CANCEL_REFUND,             // 取消退票申请
+    REFUND_RESPONSE,           // 退票响应
+
+    // ==================== 新增订单查询相关消息类型 ====================
+    QUERY_ORDERS_BY_TERMINAL,  // 查询终端所有订单
+
     // 系统状态管理
     HEARTBEAT,                 // 心跳检测
     SYSTEM_SHUTDOWN,           // 系统关闭
     TERMINAL_REGISTER,         // 终端注册
     TERMINAL_UNREGISTER,       // 终端注销
 
-    // 错误响应
+    QUERY_TRAINS_BY_DATE, // 错误响应
     ERROR_RESPONSE             // 错误响应
 }
