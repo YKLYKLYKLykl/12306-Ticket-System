@@ -4,8 +4,12 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.type.TypeFactory;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+
+import java.util.List;
+import java.util.ArrayList;
 
 /**
  * JSON序列化工具类 - 基于Jackson
@@ -18,6 +22,10 @@ public class JsonUtils {
     static {
         // 支持Java 8时间API
         objectMapper.registerModule(new JavaTimeModule());
+        // 忽略未知属性
+        objectMapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        // 允许空值
+        objectMapper.configure(DeserializationFeature.ACCEPT_EMPTY_STRING_AS_NULL_OBJECT, true);
     }
 
     private JsonUtils() {
@@ -101,6 +109,54 @@ public class JsonUtils {
         try {
             return fromJson(json, clazz);
         } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * 解析JSON数组为List
+     */
+    public static <T> List<T> fromJsonArray(String json, Class<T> elementClass) {
+        try {
+            return objectMapper.readValue(json,
+                    objectMapper.getTypeFactory().constructCollectionType(List.class, elementClass));
+        } catch (Exception e) {
+            throw new RuntimeException("JSON数组反序列化失败: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 安全解析JSON数组 - 失败返回空列表
+     */
+    public static <T> List<T> safeFromJsonArray(String json, Class<T> elementClass) {
+        try {
+            return objectMapper.readValue(json,
+                    objectMapper.getTypeFactory().constructCollectionType(List.class, elementClass));
+        } catch (Exception e) {
+            System.err.println("JSON数组反序列化失败: " + e.getMessage());
+            return new ArrayList<>();
+        }
+    }
+
+    /**
+     * 使用TypeReference进行复杂类型转换
+     */
+    public static <T> T fromJson(String json, TypeReference<T> typeReference) {
+        try {
+            return objectMapper.readValue(json, typeReference);
+        } catch (Exception e) {
+            throw new RuntimeException("JSON反序列化失败: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 安全使用TypeReference进行复杂类型转换 - 失败返回null
+     */
+    public static <T> T safeFromJson(String json, TypeReference<T> typeReference) {
+        try {
+            return objectMapper.readValue(json, typeReference);
+        } catch (Exception e) {
+            System.err.println("JSON反序列化失败: " + e.getMessage());
             return null;
         }
     }
