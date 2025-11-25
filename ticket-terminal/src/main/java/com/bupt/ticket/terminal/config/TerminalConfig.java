@@ -35,10 +35,11 @@ public class TerminalConfig {
     // ==================== 运行模式配置 ====================
     public static boolean useMockMode() {
         try {
-            return NetworkConfig.useMock();
+            Class<?> networkConfigClass = Class.forName("com.bupt.ticket.common.config.NetworkConfig");
+            java.lang.reflect.Method method = networkConfigClass.getMethod("useMock");
+            return (Boolean) method.invoke(null);
         } catch (Exception e) {
-            // 如果NetworkConfig不可用，默认使用Mock模式
-            return true;
+            return true; // 默认使用Mock模式
         }
     }
 

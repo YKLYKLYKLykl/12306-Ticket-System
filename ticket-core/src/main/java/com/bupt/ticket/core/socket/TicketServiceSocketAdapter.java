@@ -1,13 +1,14 @@
 package com.bupt.ticket.core.socket;
 
-import com.bupt.ticket.common.models.SocketMessage;
-import com.bupt.ticket.common.models.PurchaseRequest;
-import com.bupt.ticket.common.models.LockResult;
-import com.bupt.ticket.common.models.Train;
+import com.bupt.ticket.common.models.*;
 import com.bupt.ticket.common.constants.MessageType;
 import com.bupt.ticket.common.constants.ErrorCode;
 import com.bupt.ticket.common.utils.JsonUtils;
 
+import java.io.*;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -33,10 +34,21 @@ public class TicketServiceSocketAdapter {
     // 消息处理器注册表
     private final Map<MessageType, MessageHandler> messageHandlers = new HashMap<>();
 
+    // 长连接相关变量
+    private Socket socket;
+    private PrintWriter out;
+    private BufferedReader in;
+    private boolean connected = false;
+
+    // 添加host和port变量
+    private String host;
+    private int port;
+
     /**
      * 构造函数 - 初始化消息处理器
      */
     public TicketServiceSocketAdapter() {
+
         initializeMessageHandlers();
         initializeMockData();
     }
@@ -61,6 +73,10 @@ public class TicketServiceSocketAdapter {
         // 系统管理消息处理
         messageHandlers.put(MessageType.HEARTBEAT, this::handleHeartbeat);
         messageHandlers.put(MessageType.TERMINAL_REGISTER, this::handleTerminalRegister);
+
+        // 添加缺失的消息类型
+        messageHandlers.put(MessageType.QUERY_TRAINS_BY_DATE, this::handleQueryTrainsByDate);
+        messageHandlers.put(MessageType.QUERY_ORDERS_BY_TERMINAL, this::handleQueryOrdersByTerminal);
     }
 
     /**
@@ -263,38 +279,85 @@ public class TicketServiceSocketAdapter {
      * 处理确认购票（购票终端 → 核心）
      */
     private SocketMessage handleConfirmPurchase(SocketMessage request) {
-        String orderId = (String) request.getData();
-        System.out.println("💰 处理确认购票: " + orderId);
+        try {
+            // 🔧 修复：正确处理复杂支付数据
+            Object data = request.getData();
+            System.out.println("💰 处理确认购票，数据类: " + (data != null ? data.getClass().getName() : "null"));
 
-        // Mock支付成功
-        return request.createResponse("支付成功");
+            if (data instanceof Map) {
+                @SuppressWarnings("unchecked")
+                Map<String, String> paymentData = (Map<String, String>) data;
+                String orderId = paymentData.get("orderId");
+                System.out.println("💰 处理确认购票: " + orderId);
+            } else {
+                System.out.println("💰 处理确认购票，数据格式: " + data);
+            }
+
+            // Mock支付成功
+            return request.createResponse(true); // 🔧 返回boolean而不是字符串
+
+        } catch (Exception e) {
+            System.err.println("❌ 确认购票处理失败: " + e.getMessage());
+            return createErrorResponse("确认购票失败", ErrorCode.SYSTEM_ERROR);
+        }
     }
 
     /**
      * 处理取消订单（购票终端 → 核心）
      */
     private SocketMessage handleCancelOrder(SocketMessage request) {
-        String orderId = (String) request.getData();
-        System.out.println("❌ 处理取消订单: " + orderId);
+        try {
+            // 🔧 修复：正确处理取消数据
+            Object data = request.getData();
+            System.out.println("❌ 处理取消订单，数据类: " + (data != null ? data.getClass().getName() : "null"));
 
-        // Mock取消成功
-        return request.createResponse("订单取消成功");
+            if (data instanceof Map) {
+                @SuppressWarnings("unchecked")
+                Map<String, String> cancelData = (Map<String, String>) data;
+                String orderId = cancelData.get("orderId");
+                System.out.println("❌ 处理取消订单: " + orderId);
+            }
+
+            // Mock取消成功
+            return request.createResponse(true); // 🔧 返回boolean而不是字符串
+
+        } catch (Exception e) {
+            System.err.println("❌ 取消订单处理失败: " + e.getMessage());
+            return createErrorResponse("取消订单失败", ErrorCode.SYSTEM_ERROR);
+        }
     }
 
     /**
      * 处理订单状态查询（购票终端 → 核心）
      */
     private SocketMessage handleQueryOrderStatus(SocketMessage request) {
-        String orderId = (String) request.getData();
-        System.out.println("📝 处理订单状态查询: " + orderId);
+        try {
+            // 🔧 修复：正确处理查询数据
+            Object data = request.getData();
+            System.out.println("📝 处理订单状态查询，数据类: " + (data != null ? data.getClass().getName() : "null"));
 
-        // Mock订单状态
-        Map<String, String> status = new HashMap<>();
-        status.put("orderId", orderId);
-        status.put("status", "PENDING_PAYMENT");
-        status.put("createTime", java.time.LocalDateTime.now().toString());
+            String orderId = "UNKNOWN";
+            if (data instanceof Map) {
+                @SuppressWarnings("unchecked")
+                Map<String, String> queryData = (Map<String, String>) data;
+                orderId = queryData.get("orderId");
+            }
 
-        return request.createResponse(status);
+            System.out.println("📝 处理订单状态查询: " + orderId);
+
+            // Mock订单状态 - 返回一个完整的Order对象
+            Order mockOrder = new Order();
+            mockOrder.setOrderId(orderId);
+            mockOrder.setStatus(com.bupt.ticket.common.constants.OrderStatus.PENDING_PAYMENT);
+            mockOrder.setCreateTime(java.time.LocalDateTime.now());
+            mockOrder.setLockTimeout(java.time.LocalDateTime.now().plusMinutes(15));
+
+            return request.createResponse(mockOrder);
+
+        } catch (Exception e) {
+            System.err.println("❌ 订单状态查询处理失败: " + e.getMessage());
+            return createErrorResponse("订单状态查询失败", ErrorCode.SYSTEM_ERROR);
+        }
     }
 
     /**
@@ -324,11 +387,35 @@ public class TicketServiceSocketAdapter {
      * 处理终端注册
      */
     private SocketMessage handleTerminalRegister(SocketMessage request) {
-        String terminalId = (String) request.getData();
-        System.out.println("📝 处理终端注册: " + terminalId);
+        try {
+            // 🔧 修复：正确处理复杂对象类型
+            Object data = request.getData();
+            String terminalId = request.getSource(); // 直接从source获取终端ID
 
-        // Mock注册成功
-        return request.createResponse("终端注册成功");
+            System.out.println("📝 处理终端注册: " + terminalId);
+
+            // 记录接收到的数据类型，便于调试
+            System.out.println("📦 注册数据类: " + (data != null ? data.getClass().getName() : "null"));
+            System.out.println("📦 注册数据内容: " + data);
+
+            // Mock注册成功
+            return request.createResponse("终端注册成功");
+
+        } catch (Exception e) {
+            System.err.println("❌ 终端注册处理失败: " + e.getMessage());
+            return createErrorResponse("终端注册失败: " + e.getMessage(), ErrorCode.SYSTEM_ERROR);
+        }
+    }
+
+    // 新增处理器实现
+    private SocketMessage handleQueryTrainsByDate(SocketMessage request) {
+        System.out.println("📅 处理按日期查询车次请求");
+        return request.createResponse(new ArrayList<>(mockTrains.values()));
+    }
+
+    private SocketMessage handleQueryOrdersByTerminal(SocketMessage request) {
+        System.out.println("📋 处理查询终端订单请求");
+        return request.createResponse(new ArrayList<>()); // 返回空列表，实际应查询真实订单
     }
 
     // ==================== 工具方法 ====================
@@ -372,4 +459,107 @@ public class TicketServiceSocketAdapter {
     private interface MessageHandler {
         SocketMessage handle(SocketMessage request);
     }
+
+    // ==================== 添加连接管理方法 ====================
+    public void connect() throws IOException {
+        if (connected) {
+            System.out.println("⚠️ 连接已建立，跳过重复连接");
+            return;
+        }
+
+        try {
+            this.socket = new Socket(host, port);
+            this.socket.setSoTimeout(5000); // 5秒读取超时
+            this.out = new PrintWriter(
+                    new OutputStreamWriter(socket.getOutputStream(), "UTF-8"), true);
+            this.in = new BufferedReader(
+                    new InputStreamReader(socket.getInputStream(), "UTF-8"));
+            this.connected = true;
+
+            System.out.println("🔗 建立长连接: " + host + ":" + port);
+
+        } catch (IOException e) {
+            this.connected = false;
+            System.err.println("❌ 连接建立失败: " + e.getMessage());
+            throw e;
+        }
+    }
+
+    public void disconnect() {
+        try {
+            if (in != null) {
+                in.close();
+                in = null;
+            }
+            if (out != null) {
+                out.close();
+                out = null;
+            }
+            if (socket != null && !socket.isClosed()) {
+                socket.close();
+                socket = null;
+            }
+            connected = false;
+            System.out.println("🔌 断开长连接");
+        } catch (IOException e) {
+            System.err.println("❌ 断开连接时出错: " + e.getMessage());
+        }
+    }
+
+    public SocketMessage sendRequest(SocketMessage request) throws IOException {
+
+        // 🔧 真实模式：确保连接有效
+        if (!connected) {
+            System.out.println("🔄 连接未建立，尝试重新连接...");
+            connect();
+        }
+
+        try {
+            // 发送请求
+            String requestJson = JsonUtils.toJson(request);
+            System.out.println("📤 发送请求: " + request.getType());
+            out.println(requestJson);
+
+            // 接收响应
+            String responseJson = in.readLine();
+            if (responseJson == null) {
+                throw new IOException("服务器无响应，连接可能已断开");
+            }
+
+            SocketMessage response = JsonUtils.fromJson(responseJson, SocketMessage.class);
+            System.out.println("📥 收到响应: " + response.getType());
+            return response;
+
+        } catch (SocketTimeoutException e) {
+            System.err.println("⏰ 读取响应超时");
+            throw new IOException("读取响应超时", e);
+        } catch (IOException e) {
+            // 连接异常，标记为断开状态
+            connected = false;
+            System.err.println("❌ 通信异常: " + e.getMessage());
+            throw e;
+        }
+    }
+
+    /**
+     * 检查连接状态
+     */
+    public boolean isConnected() {
+        return connected && socket != null && !socket.isClosed() && socket.isConnected();
+    }
+
+    /**
+     * 重新连接（连接异常时调用）
+     */
+    public boolean reconnect() {
+        disconnect(); // 先清理旧连接
+        try {
+            connect();
+            return true;
+        } catch (IOException e) {
+            System.err.println("❌ 重新连接失败: " + e.getMessage());
+            return false;
+        }
+    }
+
 }

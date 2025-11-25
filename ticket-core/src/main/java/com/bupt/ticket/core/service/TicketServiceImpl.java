@@ -18,6 +18,7 @@ public class TicketServiceImpl implements TicketService {
 
     public TicketServiceImpl() {
         this.ticketManager = TicketManager.getInstance();
+        this.ticketManager.start(); // 🔧 新增：启动票务管理器
     }
 
     // 注入Manager的构造函数，用于测试或特殊场景

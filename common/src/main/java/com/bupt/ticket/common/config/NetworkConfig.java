@@ -12,7 +12,8 @@ public class NetworkConfig {
 
     // 获取当前运行模式
     public static RunMode getCurrentMode() {
-        String mode = System.getProperty("ticket.run.mode", "SINGLE_MACHINE");
+//        String mode = System.getProperty("ticket.run.mode", "SINGLE_MACHINE");
+        String mode = System.getProperty("ticket.run.mode", "MULTI_MACHINE");
         try {
             return RunMode.valueOf(mode.toUpperCase());
         } catch (IllegalArgumentException e) {

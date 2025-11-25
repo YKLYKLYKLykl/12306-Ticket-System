@@ -8,25 +8,152 @@ import com.bupt.ticket.terminal.config.TerminalConfig;
 
 import java.io.*;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.time.LocalDateTime;
 import java.util.*;
 
 /**
- * Socket通信适配器 - 修复Mock模式
+ * Socket通信适配器 - 修复Mock模式 + 长连接支持
  */
 public class TerminalServiceSocketAdapter {
     private String host;
     private int port;
+    private boolean useMockMode;
+
     private Map<String, Order> mockOrders; // Mock订单存储
     private Map<String, Train> mockTrains; // Mock车次存储
 
-    public TerminalServiceSocketAdapter() {
-        this.host = TerminalConfig.getCoreServerHost();
-        this.port = TerminalConfig.getCoreServerPort();
+    // 🔧 新增：长连接相关字段
+    private Socket socket;
+    private PrintWriter out;
+    private BufferedReader in;
+    private boolean connected = false;
+
+    public TerminalServiceSocketAdapter(String host, int port, boolean useMockMode) {
+        this.host = host;
+        this.port = port;
+        this.useMockMode = useMockMode;
         this.mockOrders = new HashMap<>();
         this.mockTrains = new HashMap<>();
         initializeMockData();
+
+        if (!this.useMockMode) {
+            try {
+                connect();
+            } catch (IOException e) {
+                System.err.println("❌ 初始连接失败: " + e.getMessage());
+            }
+        }
     }
+
+    /**
+     * 🔧 新增：建立长连接
+     */
+    public void connect() throws IOException {
+        if (connected) {
+            System.out.println("⚠️ 连接已建立，跳过重复连接");
+            return;
+        }
+
+        try {
+            this.socket = new Socket(host, port);
+            this.socket.setSoTimeout(5000); // 5秒读取超时
+            this.out = new PrintWriter(
+                    new OutputStreamWriter(socket.getOutputStream(), "UTF-8"), true);
+            this.in = new BufferedReader(
+                    new InputStreamReader(socket.getInputStream(), "UTF-8"));
+            this.connected = true;
+
+            System.out.println("🔗 建立长连接: " + host + ":" + port);
+
+        } catch (IOException e) {
+            this.connected = false;
+            System.err.println("❌ 连接建立失败: " + e.getMessage());
+            throw e;
+        }
+    }
+
+    /**
+     * 🔧 新增：断开连接
+     */
+    public void disconnect() {
+        try {
+            if (in != null) {
+                in.close();
+                in = null;
+            }
+            if (out != null) {
+                out.close();
+                out = null;
+            }
+            if (socket != null && !socket.isClosed()) {
+                socket.close();
+                socket = null;
+            }
+            connected = false;
+            System.out.println("🔌 断开长连接");
+        } catch (IOException e) {
+            System.err.println("❌ 断开连接时出错: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 🔧 新增：重新连接
+     */
+    public boolean reconnect() {
+        System.out.println("🔄 尝试重新连接...");
+        disconnect(); // 先清理旧连接
+        try {
+            connect();
+            return true;
+        } catch (IOException e) {
+            System.err.println("❌ 重新连接失败: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 🔧 新增：检查连接状态
+     */
+    public boolean isConnected() {
+        return connected && socket != null && !socket.isClosed() && socket.isConnected();
+    }
+
+    // 🔧 修改sendRequest方法，移除TerminalConfig依赖
+    public SocketMessage sendRequest(SocketMessage request) throws IOException {
+        if (useMockMode) {
+            return createMockResponse(request);
+        }
+
+        if (!connected) {
+            System.out.println("🔄 连接未建立，尝试连接...");
+            connect();
+        }
+
+        try {
+            String requestJson = JsonUtils.toJson(request);
+            System.out.println("📤 发送请求: " + request.getType());
+            out.println(requestJson);
+
+            String responseJson = in.readLine();
+            if (responseJson == null) {
+                throw new IOException("服务器无响应，连接可能已断开");
+            }
+
+            SocketMessage response = JsonUtils.fromJson(responseJson, SocketMessage.class);
+            System.out.println("📥 收到响应: " + response.getType());
+            return response;
+
+        } catch (SocketTimeoutException e) {
+            System.err.println("⏰ 读取响应超时");
+            throw new IOException("读取响应超时", e);
+        } catch (IOException e) {
+            connected = false;
+            System.err.println("❌ 通信异常: " + e.getMessage());
+            throw e;
+        }
+    }
+
 
     /**
      * 初始化Mock数据
@@ -36,33 +163,6 @@ public class TerminalServiceSocketAdapter {
         List<Train> trains = createMockTrains();
         for (Train train : trains) {
             mockTrains.put(train.getTrainId(), train);
-        }
-    }
-
-    public SocketMessage sendRequest(SocketMessage request) throws IOException {
-        // Mock模式直接返回成功
-        if (TerminalConfig.useMockMode()) {
-            return createMockResponse(request);
-        }
-
-        // 真实Socket通信
-        try (Socket socket = new Socket(host, port);
-             PrintWriter out = new PrintWriter(socket.getOutputStream(), true);
-             BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()))) {
-
-            socket.setSoTimeout(5000); // 5秒超时
-
-            // 发送请求
-            String requestJson = JsonUtils.toJson(request);
-            out.println(requestJson);
-
-            // 接收响应
-            String responseJson = in.readLine();
-            if (responseJson == null) {
-                throw new IOException("服务器无响应");
-            }
-
-            return JsonUtils.fromJson(responseJson, SocketMessage.class);
         }
     }
 

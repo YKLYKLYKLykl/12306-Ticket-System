@@ -21,10 +21,120 @@ public class TerminalServiceImpl implements TerminalService {
     private final Map<String, Train> trainCache;
     private TerminalStatus terminalStatus;
 
+    private Thread heartbeatThread;
+    private boolean terminalRegistered = false;
+    private volatile boolean running = false;
+
     public TerminalServiceImpl() {
-        this.socketAdapter = new TerminalServiceSocketAdapter();
+        String host = getCoreServerHost();
+        int port = getCoreServerPort();
+        boolean useMockMode = useMockMode();
+
+        this.socketAdapter = new TerminalServiceSocketAdapter(host, port, useMockMode);
+
         this.trainCache = new HashMap<>();
         initializeTerminalStatus();
+
+        // 🔧 初始化连接
+        initializeConnection();
+    }
+
+    private boolean useMockMode() {
+        try {
+            Class<?> networkConfigClass = Class.forName("com.bupt.ticket.common.config.NetworkConfig");
+            java.lang.reflect.Method method = networkConfigClass.getMethod("useMock");
+            return (Boolean) method.invoke(null);
+        } catch (Exception e) {
+            System.err.println("⚠️ 获取运行模式失败，使用默认Mock模式: " + e.getMessage());
+            return true;
+        }
+    }
+
+    // 🔧 新增：复制TerminalConfig中的配置方法到TerminalServiceImpl
+    private String getCoreServerHost() {
+        try {
+            // 直接从NetworkConfig获取，避免循环依赖
+            Class<?> networkConfigClass = Class.forName("com.bupt.ticket.common.config.NetworkConfig");
+            java.lang.reflect.Method method = networkConfigClass.getMethod("getCoreServerHost");
+            return (String) method.invoke(null);
+        } catch (Exception e) {
+            return "localhost"; // 默认值
+        }
+    }
+
+    private int getCoreServerPort() {
+        try {
+            Class<?> networkConfigClass = Class.forName("com.bupt.ticket.common.config.NetworkConfig");
+            java.lang.reflect.Method method = networkConfigClass.getMethod("getCoreServerPort");
+            return (Integer) method.invoke(null);
+        } catch (Exception e) {
+            return 8888; // 默认值
+        }
+    }
+
+    private void initializeConnection() {
+        try {
+            System.out.println("🔗 初始化终端连接...");
+
+            // 如果是真实模式，建立连接并注册
+            if (!TerminalConfig.useMockMode()) {
+                if (registerTerminal()) {
+                    terminalRegistered = true;
+                    startHeartbeatThread();
+                    System.out.println("✅ 终端连接初始化完成");
+                } else {
+                    System.err.println("❌ 终端注册失败");
+                }
+            } else {
+                System.out.println("🎭 Mock模式，跳过真实连接");
+            }
+        } catch (Exception e) {
+            System.err.println("❌ 连接初始化失败: " + e.getMessage());
+        }
+    }
+
+    private void startHeartbeatThread() {
+        running = true;
+        heartbeatThread = new Thread(() -> {
+            System.out.println("💓 心跳线程启动");
+            while (running) {
+                try {
+                    Thread.sleep(25000); // 25秒一次心跳
+                    if (terminalRegistered) {
+                        boolean success = sendHeartbeat();
+                        if (!success) {
+                            System.err.println("💓 心跳失败，尝试重新连接...");
+                            // 心跳失败时尝试重新连接
+                            if (reconnect()) {
+                                System.out.println("✅ 重新连接成功");
+                            }
+                        }
+                    }
+                } catch (InterruptedException e) {
+                    break;
+                } catch (Exception e) {
+                    System.err.println("💓 心跳线程异常: " + e.getMessage());
+                }
+            }
+            System.out.println("💓 心跳线程停止");
+        });
+        heartbeatThread.setDaemon(true);
+        heartbeatThread.start();
+    }
+
+    /**
+     * 重新连接
+     */
+    private boolean reconnect() {
+        try {
+            terminalRegistered = false;
+            if (socketAdapter.reconnect()) {
+                return registerTerminal();
+            }
+        } catch (Exception e) {
+            System.err.println("❌ 重新连接失败: " + e.getMessage());
+        }
+        return false;
     }
 
     private void initializeTerminalStatus() {
@@ -37,6 +147,12 @@ public class TerminalServiceImpl implements TerminalService {
 
     @Override
     public boolean registerTerminal() {
+
+        if (terminalRegistered) {
+            System.out.println("⚠️ 终端已注册，跳过重复注册");
+            return true;
+        }
+
         try {
             SocketMessage request = new SocketMessage(
                     MessageType.TERMINAL_REGISTER,
@@ -56,6 +172,28 @@ public class TerminalServiceImpl implements TerminalService {
             System.out.println("❌ 终端注册失败: " + e.getMessage());
         }
         return false;
+    }
+
+    // 🔧 添加关闭方法
+    public void shutdown() {
+        running = false;
+        terminalRegistered = false;
+
+        // 停止心跳线程
+        if (heartbeatThread != null) {
+            heartbeatThread.interrupt();
+        }
+
+        // 注销终端
+        try {
+            unregisterTerminal();
+        } catch (Exception e) {
+            System.err.println("关闭时注销失败: " + e.getMessage());
+        }
+
+        // 断开连接
+        socketAdapter.disconnect();
+        System.out.println("🔌 终端服务已关闭");
     }
 
     @Override

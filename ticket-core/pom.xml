@@ -21,7 +21,6 @@
     <dependencies>
         <!-- ========== 项目内部依赖 ========== -->
 
-        <!-- 依赖common模块 -->
         <dependency>
             <groupId>com.bupt.ticket</groupId>
             <artifactId>common</artifactId>
@@ -97,6 +96,7 @@
             <version>5.2.0</version>
             <scope>test</scope>
         </dependency>
+
     </dependencies>
 
     <build>
