@@ -29,6 +29,11 @@ public class SourceServiceSocketAdapter {
         this.connectedToCore = false;
     }
 
+    public SourceServiceSocketAdapter() {
+        this.running = false;
+        this.connectedToCore = false;
+    }
+
     public void start() {
         if (running) {
             return;
@@ -64,7 +69,7 @@ public class SourceServiceSocketAdapter {
 
         new Thread(() -> {
             int retryCount = 0;
-            while (running && retryCount < SourceConfig.MAX_RETRY_COUNT) {
+            while (running) {
                 try {
                     // 🔧 新增：再次检查，避免重复连接
                     if (connectedToCore) {
@@ -169,6 +174,15 @@ public class SourceServiceSocketAdapter {
         try {
             SocketMessage message = JsonUtils.safeFromJson(messageJson, SocketMessage.class);
             if (message != null) {
+                System.out.println("📨 收到消息 - 类型: " + message.getType() + ", 数据: " + message.getData());
+
+                // 🔧 增强：处理SYNC_TRAIN_INFO响应（来自核心系统的同步确认）
+                if (message.getType() == MessageType.SYNC_TRAIN_INFO) {
+                    System.out.println("✅ 收到车次同步响应: " + message.getData());
+                    this.connectedToCore = true; // 保持连接状态
+                    return; // 直接返回，不交给sourceService处理
+                }
+
                 // 🔧 增强：处理HEARTBEAT消息
                 if (message.getType() == MessageType.HEARTBEAT) {
                     // 判断是心跳请求还是心跳响应
@@ -218,6 +232,9 @@ public class SourceServiceSocketAdapter {
         return messageType == MessageType.SOURCE_REGISTER ||
                 messageType == MessageType.LOCK_TICKET_RESPONSE ||
                 messageType == MessageType.REFUND_RESPONSE ||
+                messageType == MessageType.SYNC_TRAIN_INFO || // 🔧 新增：同步响应
+                messageType == MessageType.ADD_NEW_TRAIN ||   // 🔧 新增：新增车次响应
+                messageType == MessageType.QUERY_TRAIN_INVENTORY || // 🔧 新增：查询响应
                 messageType.name().endsWith("_RESPONSE");
     }
 
@@ -278,6 +295,31 @@ public class SourceServiceSocketAdapter {
     }
 
     public boolean isConnectedToCore() {
+        // 🔧 修复：不仅检查标记，还要检查实际连接状态
+        boolean actuallyConnected = connectedToCore &&
+                socket != null &&
+                !socket.isClosed() &&
+                socket.isConnected();
+
+        if (connectedToCore && !actuallyConnected) {
+            System.out.println("🔄 连接状态不一致，修正为: false");
+            connectedToCore = false;
+        }
+
         return connectedToCore;
+    }
+
+    public void setSourceService(SourceService sourceService) {
+        this.sourceService = sourceService;
+        System.out.println("✅ 设置 SourceService 依赖注入完成");
+    }
+
+    // 添加连接状态诊断方法
+    public void debugConnectionStatus() {
+        System.out.println("🔍 连接状态诊断 - " +
+                "connectedToCore: " + connectedToCore + ", " +
+                "socket: " + (socket != null) + ", " +
+                "writer: " + (writer != null) + ", " +
+                "running: " + running);
     }
 }

@@ -195,17 +195,37 @@ public class TicketServiceSocketAdapter {
         System.out.println("🔄 处理车次信息同步请求");
 
         try {
-            Train train = JsonUtils.fromJson(JsonUtils.toJson(request.getData()), Train.class);
+            // 🔧 修正：使用正确的JSON转换方式
+            Object data = request.getData();
+            Train train = null;
+
+            if (data instanceof Train) {
+                train = (Train) data;
+            } else if (data instanceof Map) {
+                // 使用JsonUtils.fromJson而不是convertValue
+                String trainJson = JsonUtils.toJson(data);
+                train = JsonUtils.fromJson(trainJson, Train.class);
+            } else if (data instanceof String) {
+                // 如果data是字符串，直接解析
+                train = JsonUtils.fromJson((String) data, Train.class);
+            }
+
             if (train != null && train.getTrainId() != null) {
                 mockTrains.put(train.getTrainId(), train);
                 System.out.println("✅ 同步车次信息: " + train.getTrainId());
+
+                // 🔧 新增：打印车次详细信息
+                System.out.println("📊 车次详情: " + train.getTrainName() +
+                        " [" + train.getFromStation() + " → " + train.getToStation() + "]");
+                System.out.println("🎫 座位库存: " + train.getSeatInventory());
 
                 return request.createResponse("车次信息同步成功");
             } else {
                 return createErrorResponse("无效的车次信息", ErrorCode.INVALID_TRAIN_ID);
             }
         } catch (Exception e) {
-            return createErrorResponse("车次信息解析失败", ErrorCode.SYSTEM_ERROR);
+            System.err.println("❌ 车次信息同步失败: " + e.getMessage());
+            return createErrorResponse("车次信息同步失败: " + e.getMessage(), ErrorCode.SYSTEM_ERROR);
         }
     }
 
@@ -252,11 +272,17 @@ public class TicketServiceSocketAdapter {
     /**
      * 处理车次列表查询（购票终端 → 核心）
      */
+    // 完善车次列表查询
     private SocketMessage handleQueryTrainList(SocketMessage request) {
-        System.out.println("📋 处理车次列表查询");
+        System.out.println("📋 处理车次列表查询，当前车次数量: " + mockTrains.size());
 
-        // 返回所有车次列表
-        return request.createResponse(mockTrains.values());
+        // 打印所有车次信息用于调试
+        for (Train train : mockTrains.values()) {
+            System.out.println("🚄 " + train.getTrainId() + " - " + train.getTrainName() +
+                    " [" + train.getFromStation() + " → " + train.getToStation() + "]");
+        }
+
+        return request.createResponse(new ArrayList<>(mockTrains.values()));
     }
 
     /**

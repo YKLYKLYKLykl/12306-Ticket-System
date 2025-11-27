@@ -6,6 +6,7 @@ import com.bupt.ticket.common.constants.MessageType;
 import com.bupt.ticket.common.constants.ErrorCode;
 import com.bupt.ticket.common.utils.JsonUtils;
 import com.bupt.ticket.source.config.SourceConfig;
+import com.bupt.ticket.source.socket.SourceServiceSocketAdapter;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -17,11 +18,13 @@ public class SourceServiceImpl implements SourceService {
     private Map<String, Train> trains;
     private boolean connectedToCore;
     private int syncedTrainCount;
+    private SourceServiceSocketAdapter socketAdapter;
 
-    public SourceServiceImpl() {
+    public SourceServiceImpl(SourceServiceSocketAdapter socketAdapter) {
         this.trains = new ConcurrentHashMap<>();
         this.connectedToCore = false;
         this.syncedTrainCount = 0;
+        this.socketAdapter = socketAdapter; // 保存适配器引用
     }
 
     @Override
@@ -30,16 +33,24 @@ public class SourceServiceImpl implements SourceService {
             // 确保数据目录存在
             Files.createDirectories(Paths.get(SourceConfig.INITIAL_DATA_FILE).getParent());
 
-            if (Files.exists(Paths.get(SourceConfig.INITIAL_DATA_FILE))) {
-                String data = new String(Files.readAllBytes(Paths.get(SourceConfig.INITIAL_DATA_FILE)));
+//            // 🔧 新增：打印文件路径信息
+            java.nio.file.Path filePath = Paths.get(SourceConfig.INITIAL_DATA_FILE);
+//            System.out.println("📁 尝试读取文件: " + filePath.toAbsolutePath());
+//            System.out.println("📁 文件是否存在: " + Files.exists(filePath));
+
+            if (Files.exists(filePath)) {
+                String data = new String(Files.readAllBytes(filePath));
                 System.out.println("读取到数据文件内容长度: " + data.length());
+                System.out.println("data.trim().isEmpty(): " + data.trim().isEmpty());
 
                 if (!data.trim().isEmpty()) {
-                    // 方法1: 使用数组方式解析（更简单）
-                    Train[] trainArray = JsonUtils.safeFromJson(data, Train[].class);
+                    // 🔧 使用项目自有的JsonUtils.safeFromJsonArray方法
+                    List<Train> trainList = JsonUtils.safeFromJsonArray(data, Train.class);
 
-                    if (trainArray != null && trainArray.length > 0) {
-                        for (Train train : trainArray) {
+                    System.out.println(trainList);
+
+                    if (trainList != null && !trainList.isEmpty()) {
+                        for (Train train : trainList) {
                             if (train != null && train.getTrainId() != null) {
                                 // 确保库存不为null
                                 if (train.getSeatInventory() == null) {
@@ -51,24 +62,9 @@ public class SourceServiceImpl implements SourceService {
                         }
                         System.out.println("加载初始数据完成，共 " + trains.size() + " 个车次");
                     } else {
-                        // 方法2: 如果数组方式失败，尝试List方式
-                        List<Train> trainList = JsonUtils.safeFromJsonArray(data, Train.class);
-                        if (trainList != null && !trainList.isEmpty()) {
-                            for (Train train : trainList) {
-                                if (train != null && train.getTrainId() != null) {
-                                    if (train.getSeatInventory() == null) {
-                                        train.setSeatInventory(new HashMap<>());
-                                    }
-                                    trains.put(train.getTrainId(), train);
-                                    System.out.println("加载车次: " + train.getTrainId() + " - " + train.getTrainName());
-                                }
-                            }
-                            System.out.println("加载初始数据完成，共 " + trains.size() + " 个车次");
-                        } else {
-                            System.out.println("数据文件解析为空，创建默认数据");
-                            createDefaultTrains();
-                            saveCurrentData();
-                        }
+                        // 如果解析失败，创建默认数据
+                        System.out.println("数据文件解析为空，创建默认数据");
+                        createDefaultTrains();
                     }
                 } else {
                     System.out.println("数据文件为空，创建默认数据");
@@ -79,6 +75,19 @@ public class SourceServiceImpl implements SourceService {
                 System.out.println("初始数据文件不存在，创建默认数据");
                 createDefaultTrains();
                 saveCurrentData();
+            }
+
+            // 🔧 新增：加载完成后尝试同步到核心系统
+            if (!trains.isEmpty()) {
+                new Thread(() -> {
+                    try {
+                        Thread.sleep(3000); // 等待连接稳定
+                        System.out.println("🔄 尝试同步初始车次数据到核心系统...");
+                        syncAllTrainsToCore();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }).start();
             }
         } catch (IOException e) {
             System.out.println("文件操作失败，创建默认数据: " + e.getMessage());
@@ -461,34 +470,100 @@ public class SourceServiceImpl implements SourceService {
 
     @Override
     public boolean syncTrainInfoToCore(Train train) {
-        // 这里只是模拟同步，实际实现需要Socket通信
-        System.out.println("模拟同步车次信息到核心系统: " + train.getTrainId());
+        if (socketAdapter == null || !socketAdapter.isConnectedToCore()) {
+            System.out.println("⚠️ 未连接到核心系统，无法同步车次信息: " + train.getTrainId());
+            return false;
+        }
+
         try {
-            Thread.sleep(100); // 模拟网络延迟
-            syncedTrainCount++;
-            return true;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            SocketMessage syncMessage = new SocketMessage(
+                    MessageType.SYNC_TRAIN_INFO,
+                    train,
+                    "source-system",
+                    "ticket-core"
+            );
+
+            boolean sent = socketAdapter.sendMessage(syncMessage);
+            if (sent) {
+                System.out.println("✅ 发送车次同步消息: " + train.getTrainId());
+                syncedTrainCount++;
+                return true;
+            } else {
+                System.out.println("❌ 发送车次同步消息失败: " + train.getTrainId());
+                return false;
+            }
+        } catch (Exception e) {
+            System.out.println("❌ 发送车次同步消息异常: " + e.getMessage());
             return false;
         }
     }
 
+
     @Override
     public boolean syncAllTrainsToCore() {
-        System.out.println("开始同步所有车次到核心系统，共 " + trains.size() + " 个车次");
+        // 🔧 修复：增加详细的连接状态诊断
+        if (socketAdapter == null) {
+            System.out.println("❌ socketAdapter 为 null");
+            return false;
+        }
+
+        // 诊断连接状态
+        socketAdapter.debugConnectionStatus();
+
+        boolean isConnected = socketAdapter.isConnectedToCore();
+        System.out.println("🔍 同步前连接检查: " + isConnected);
+
+        if (!isConnected) {
+            System.out.println("⚠️ 未连接到核心系统，无法同步车次信息");
+            return false;
+        }
+
+        System.out.println("🔄 开始同步所有车次到核心系统，共 " + trains.size() + " 个车次");
         boolean allSuccess = true;
         int successCount = 0;
 
         for (Train train : trains.values()) {
             if (syncTrainInfoToCore(train)) {
                 successCount++;
+                // 添加延迟，避免消息拥堵
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
             } else {
                 allSuccess = false;
             }
         }
 
-        System.out.println("同步完成: 成功 " + successCount + "/" + trains.size());
+        System.out.println("✅ 同步完成: 成功 " + successCount + "/" + trains.size());
         return allSuccess;
+    }
+
+    /**
+     * 测试数据同步功能
+     */
+    public void testDataSync() {
+        System.out.println("🧪 测试数据同步功能...");
+
+        // 创建一个测试车次
+        Train testTrain = new Train(
+                "TEST001", "测试车次", "北京", "上海",
+                "12:00", "18:00", "2024-01-15", "高铁", 100
+        );
+        testTrain.setSeatInventory(new HashMap<String, Integer>() {{
+            put("二等座", 50);
+            put("一等座", 30);
+            put("商务座", 20);
+        }});
+
+        boolean success = syncTrainInfoToCore(testTrain);
+        if (success) {
+            System.out.println("✅ 测试数据同步成功");
+        } else {
+            System.out.println("❌ 测试数据同步失败");
+        }
     }
 
     @Override

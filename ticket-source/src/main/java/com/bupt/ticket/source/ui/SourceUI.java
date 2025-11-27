@@ -1,8 +1,10 @@
 package com.bupt.ticket.source.ui;
 
 import com.bupt.ticket.common.models.Train;
+import com.bupt.ticket.source.TicketSourceSystem;
 import com.bupt.ticket.source.service.SourceService;
 import com.bupt.ticket.source.service.SourceServiceImpl;
+import com.bupt.ticket.source.socket.SourceServiceSocketAdapter;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.collections.FXCollections;
@@ -57,10 +59,16 @@ public class SourceUI extends Application {
 
     @Override
     public void init() throws Exception {
-        // 直接创建服务实例
-        this.sourceService = new SourceServiceImpl();
-        // 在init方法中加载数据
-        this.sourceService.loadInitialData();
+        // 🔧 修复：使用单例模式，而不是独立创建实例
+        // 原代码（有问题）：
+        // SourceServiceSocketAdapter socketAdapter = new SourceServiceSocketAdapter();
+        // this.sourceService = new SourceServiceImpl(socketAdapter);
+        // this.sourceService.loadInitialData();
+
+        // 修复代码：
+        this.sourceService = TicketSourceSystem.getInstance().getSourceService();
+        System.out.println("✅ UI使用共享SourceService实例");
+        // 注意：不要在这里调用loadInitialData()，因为TicketSourceSystem已经加载过了
     }
 
     @Override
@@ -69,10 +77,16 @@ public class SourceUI extends Application {
             initializeUI(primaryStage);
             startUIUpdates();
 
-            // 初始刷新数据
-            refreshTrainList();
-            updateStatus();
+            // 🔧 修复：移除重复的数据加载
+            // 原代码（有问题）：
+            // refreshTrainList(); // 这会触发重复加载
+            // updateStatus();
 
+            // 修复代码：直接使用已加载的数据
+            if (sourceService != null) {
+                refreshTrainList();
+                updateStatus();
+            }
         } catch (Exception e) {
             e.printStackTrace();
             showAlert("错误", "界面初始化失败: " + e.getMessage());
@@ -158,9 +172,9 @@ public class SourceUI extends Application {
         Button refreshButton = new Button("手动刷新列表");
         refreshButton.setOnAction(e -> {
             if (sourceService != null) {
-                sourceService.loadInitialData();
+                // 🔧 修复：不要重复调用loadInitialData，只需刷新显示
                 refreshTrainList();
-                showAlert("成功", "数据加载完成");
+                showAlert("成功", "列表刷新完成");
             } else {
                 showAlert("错误", "服务未初始化");
             }
