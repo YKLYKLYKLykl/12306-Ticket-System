@@ -55,11 +55,18 @@ public class JsonUtils {
      */
     public static <T> T fromJson(String json, Class<T> clazz) {
         try {
+            if (json == null || json.trim().isEmpty()) {
+                throw new RuntimeException("JSON字符串为空");
+            }
             return objectMapper.readValue(json, clazz);
         } catch (JsonProcessingException e) {
-            throw new RuntimeException("JSON反序列化失败", e);
+            // 添加详细错误信息
+            String errorMsg = String.format("JSON反序列化失败: %s, JSON: %s", e.getMessage(),
+                    json.length() > 200 ? json.substring(0, 200) + "..." : json);
+            throw new RuntimeException(errorMsg, e);
         }
     }
+
 
     /**
      * 从JSON字符串转换复杂类型（如List<T>, Map<K,V>等）
@@ -107,8 +114,16 @@ public class JsonUtils {
      */
     public static <T> T safeFromJson(String json, Class<T> clazz) {
         try {
-            return fromJson(json, clazz);
+            if (json == null || json.trim().isEmpty()) {
+                System.err.println("JSON字符串为空");
+                return null;
+            }
+            T result = objectMapper.readValue(json, clazz);
+            System.out.println("✅ JSON反序列化成功: " + clazz.getSimpleName());
+            return result;
         } catch (Exception e) {
+            System.err.println("❌ JSON反序列化失败: " + e.getMessage());
+            System.err.println("📄 原始JSON: " + (json.length() > 200 ? json.substring(0, 200) + "..." : json));
             return null;
         }
     }
@@ -135,17 +150,6 @@ public class JsonUtils {
         } catch (Exception e) {
             System.err.println("JSON数组反序列化失败: " + e.getMessage());
             return new ArrayList<>();
-        }
-    }
-
-    /**
-     * 使用TypeReference进行复杂类型转换
-     */
-    public static <T> T fromJson(String json, TypeReference<T> typeReference) {
-        try {
-            return objectMapper.readValue(json, typeReference);
-        } catch (Exception e) {
-            throw new RuntimeException("JSON反序列化失败: " + e.getMessage(), e);
         }
     }
 

@@ -61,6 +61,7 @@ public class TicketServiceSocketAdapter {
         messageHandlers.put(MessageType.SYNC_TRAIN_INFO, this::handleSyncTrainInfo);
         messageHandlers.put(MessageType.ADD_NEW_TRAIN, this::handleAddNewTrain);
         messageHandlers.put(MessageType.QUERY_TRAIN_INVENTORY, this::handleQueryTrainInventory);
+        messageHandlers.put(MessageType.SOURCE_REGISTER, this::handleSourceRegister);
 
         // 购票终端消息处理
         messageHandlers.put(MessageType.QUERY_TRAIN_LIST, this::handleQueryTrainList);
@@ -152,6 +153,40 @@ public class TicketServiceSocketAdapter {
     }
 
     // ==================== 消息处理器实现 ====================
+
+    // 添加票源注册处理器方法
+    private SocketMessage handleSourceRegister(SocketMessage request) {
+        try {
+            String sourceId = request.getSource();
+
+            System.out.println("✅ 处理票源系统注册: " + sourceId);
+
+            // 注册成功响应
+            Map<String, Object> responseData = new HashMap<>();
+            responseData.put("status", "success");
+            responseData.put("message", "票源系统注册成功");
+            responseData.put("timestamp", System.currentTimeMillis());
+
+            // 🔧 重要：明确设置响应类型和方向
+            SocketMessage response = new SocketMessage(
+                    MessageType.SOURCE_REGISTER,
+                    responseData,
+                    "ticket-core",  // 明确指定源
+                    "source-system" // 明确指定目标
+            );
+            response.setRequestId(request.getRequestId()); // 保持请求ID一致
+
+            System.out.println("✅ 发送票源注册响应: " + response.getType() +
+                    " [源: " + response.getSource() + " -> 目标: " + response.getDestination() + "]");
+
+
+            return response;
+
+        } catch (Exception e) {
+            System.err.println("❌ 票源系统注册处理失败: " + e.getMessage());
+            return createErrorResponse("票源系统注册失败: " + e.getMessage(), ErrorCode.SYSTEM_ERROR);
+        }
+    }
 
     /**
      * 处理车次信息同步（票源系统 → 核心）

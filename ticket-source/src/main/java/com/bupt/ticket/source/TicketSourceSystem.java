@@ -20,9 +20,16 @@ public class TicketSourceSystem {
         TicketSourceSystem system = new TicketSourceSystem();
         system.start();
 
-        // 启动JavaFX UI
-        System.out.println("启动图形界面...");
-        Application.launch(SourceUI.class, args);
+        // 延迟启动UI，确保Socket连接先建立
+        new Thread(() -> {
+            try {
+                Thread.sleep(2000); // 等待2秒让Socket连接建立
+                System.out.println("启动图形界面...");
+                Application.launch(SourceUI.class, args);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }).start();
     }
 
     // 添加getInstance方法

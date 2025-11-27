@@ -138,11 +138,32 @@ public class ClientHandler implements Runnable {
         }
 
         try {
+            // 先打印原始JSON用于调试
+            System.out.println("🔧 原始消息JSON: " + messageJson);
+
             // JSON反序列化
-            SocketMessage request = JsonUtils.fromJson(messageJson, SocketMessage.class);
+            SocketMessage request = JsonUtils.safeFromJson(messageJson, SocketMessage.class);
             if (request == null) {
+                System.err.println("❌ JSON反序列化失败，消息格式错误");
                 sendErrorResponse("无效的消息格式");
                 return;
+            }
+
+            // 打印解析后的消息详情
+            System.out.println("✅ 解析后消息: type=" + request.getType() +
+                    ", source=" + request.getSource() +
+                    ", destination=" + request.getDestination());
+
+            // 🔧 新增：过滤错误响应，避免循环
+            if (request.getType() == MessageType.ERROR_RESPONSE) {
+                System.out.println("⚠️ 收到错误响应，停止处理避免循环: " + request.getData());
+
+                // 如果是票源系统相关的错误，记录详细信息
+                if (request.getSource() != null && request.getSource().equals("source-system")) {
+                    System.out.println("🔍 票源系统错误详情: " + request.getData());
+                }
+
+                return; // 直接返回，不继续处理错误响应
             }
 
             // 更新客户端标识（首次消息时注册）
@@ -180,12 +201,21 @@ public class ClientHandler implements Runnable {
     private void handleHeartbeat(SocketMessage request) {
         updateLastActivity();
 
-        // 回复心跳响应
-        SocketMessage heartbeatResponse = request.createResponse("pong");
-        heartbeatResponse.setType(MessageType.HEARTBEAT);
-        sendMessage(heartbeatResponse);
-
-        System.out.println("💓 心跳检测: " + getClientInfo());
+        // 判断心跳类型
+        String content = request.getData().toString();
+        if ("PING".equals(content)) {
+            // 收到心跳请求，回复PONG
+            SocketMessage heartbeatResponse = request.createResponse("PONG");
+            heartbeatResponse.setType(MessageType.HEARTBEAT);
+            sendMessage(heartbeatResponse);
+            System.out.println("💓 回复心跳响应: " + getClientInfo());
+        } else if ("PONG".equals(content)) {
+            // 收到心跳响应，不需要回复
+            System.out.println("💓 收到心跳响应: " + getClientInfo());
+        } else {
+            // 其他类型的心跳消息
+            System.out.println("💓 心跳检测: " + getClientInfo() + " - " + content);
+        }
     }
 
     /**
@@ -195,12 +225,21 @@ public class ClientHandler implements Runnable {
         this.clientId = source;
 
         // 根据消息类型判断客户端类型
-        if (messageType.name().startsWith("TERMINAL_")) {
+        if (messageType == MessageType.TERMINAL_REGISTER) {
+            this.clientType = "terminal";
+        } else if (messageType == MessageType.SOURCE_REGISTER) { // ✅ 新增票源注册处理
+            this.clientType = "source";
+        } else if (messageType.name().startsWith("TERMINAL_")) {
             this.clientType = "terminal";
         } else if (messageType.name().startsWith("SOURCE_")) {
             this.clientType = "source";
         } else {
             this.clientType = "unknown";
+        }
+
+        // 注册到服务器
+        if (ticketServer != null && clientId != null) {
+            ticketServer.registerClientHandler(clientId, this);
         }
 
         System.out.println("📋 注册客户端: " + getClientInfo());

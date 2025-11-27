@@ -1,5 +1,8 @@
 package com.bupt.ticket.common.constants;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonValue;
+
 /**
  * Socket消息类型枚举 - 定义所有进程间通信的消息类型
  */
@@ -34,6 +37,29 @@ public enum MessageType {
     TERMINAL_REGISTER,         // 终端注册
     TERMINAL_UNREGISTER,       // 终端注销
 
-    QUERY_TRAINS_BY_DATE, // 错误响应
-    ERROR_RESPONSE             // 错误响应
+    // ==================== 新增票源系统注册类型 ====================
+    SOURCE_REGISTER,           // 票源系统注册
+    SOURCE_UNREGISTER,         // 票源系统注销
+
+    QUERY_TRAINS_BY_DATE,      // 按日期查询车次
+    ERROR_RESPONSE;            // 错误响应
+
+    @JsonValue
+    public String toValue() {
+        return this.name();
+    }
+
+    @JsonCreator
+    public static MessageType fromValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            return MessageType.valueOf(value);
+        } catch (IllegalArgumentException e) {
+            // 处理未知的消息类型
+            System.err.println("未知的消息类型: " + value);
+            return null;
+        }
+    }
 }
