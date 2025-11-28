@@ -5,6 +5,7 @@ import com.bupt.ticket.common.models.*;
 import com.bupt.ticket.common.constants.MessageType;
 import com.bupt.ticket.common.constants.ErrorCode;
 import com.bupt.ticket.common.exception.TicketSystemException;
+import com.bupt.ticket.common.utils.JsonUtils;
 import com.bupt.ticket.terminal.socket.TerminalServiceSocketAdapter;
 import com.bupt.ticket.terminal.config.TerminalConfig;
 
@@ -212,8 +213,10 @@ public class TerminalServiceImpl implements TerminalService {
                 throw new TicketSystemException(ErrorCode.SYSTEM_ERROR, "获取车次列表失败");
             }
 
-            @SuppressWarnings("unchecked")
-            List<Train> trains = (List<Train>) response.getData();
+            List<Train> trains = JsonUtils.safeFromJsonArray(
+                    JsonUtils.toJson(response.getData()),
+                    Train.class
+            );
 
             // 更新缓存
             updateTrainCache(trains);
@@ -247,18 +250,35 @@ public class TerminalServiceImpl implements TerminalService {
             );
 
             SocketMessage response = socketAdapter.sendRequest(message);
-            LockResult result = (LockResult) response.getData();
 
-            if (result.isSuccess()) {
-                System.out.println("✅ 锁票成功 - 车次:" + request.getTrainId() + ", 订单:" + result.getOrderId());
-            } else {
-                System.out.println("❌ 锁票失败 - 车次:" + request.getTrainId() + ", 原因:" + result.getMessage());
+            // 🔧 修复：使用安全反序列化方法
+            LockResult result = JsonUtils.safeFromJson(
+                    JsonUtils.toJson(response.getData()),
+                    LockResult.class
+            );
+
+            // 🔍 添加调试信息
+            System.out.println("🔍 锁票响应详情:");
+            System.out.println("  - 响应类型: " + response.getType());
+            System.out.println("  - 响应数据类: " + (response.getData() != null ? response.getData().getClass().getName() : "null"));
+            System.out.println("  - 反序列化结果: " + (result != null ? result.isSuccess() : "null"));
+            if (result != null) {
+                System.out.println("  - 订单号: " + result.getOrderId());
+                System.out.println("  - 消息: " + result.getMessage());
             }
 
-            return result;
+            if (result != null && result.isSuccess()) {
+                System.out.println("✅ 锁票成功 - 车次:" + request.getTrainId() + ", 订单:" + result.getOrderId());
+            } else {
+                String failureMsg = result != null ? result.getMessage() : "锁票响应为空";
+                System.out.println("❌ 锁票失败 - 车次:" + request.getTrainId() + ", 原因:" + failureMsg);
+            }
+
+            return result != null ? result : LockResult.failure("锁票响应解析失败", ErrorCode.SYSTEM_ERROR.name());
 
         } catch (Exception e) {
             System.out.println("❌ 锁票请求失败: " + e.getMessage());
+            e.printStackTrace(); // 🔧 添加堆栈跟踪以便调试
             return LockResult.failure("锁票请求失败: " + e.getMessage(), ErrorCode.NETWORK_ERROR.name());
         }
     }
@@ -420,7 +440,11 @@ public class TerminalServiceImpl implements TerminalService {
                 return null;
             }
 
-            Order order = (Order) response.getData();
+            Order order = JsonUtils.safeFromJson(
+                    JsonUtils.toJson(response.getData()),
+                    Order.class
+            );
+
             if (order != null) {
                 System.out.println("✅ 订单状态查询成功 - 订单:" + orderId + " 状态:" + order.getStatusDescription());
             } else {
@@ -510,7 +534,10 @@ public class TerminalServiceImpl implements TerminalService {
             );
 
             SocketMessage response = socketAdapter.sendRequest(request);
-            RefundResult result = (RefundResult) response.getData();
+            RefundResult result = JsonUtils.safeFromJson(
+                    JsonUtils.toJson(response.getData()),
+                    RefundResult.class
+            );
 
             if (result.isSuccess()) {
                 System.out.println("✅ 退票申请成功 - 订单:" + orderId + ", 退款单号:" + result.getRefundId());
@@ -540,7 +567,10 @@ public class TerminalServiceImpl implements TerminalService {
             );
 
             SocketMessage response = socketAdapter.sendRequest(request);
-            RefundPolicy policy = (RefundPolicy) response.getData();
+            RefundPolicy policy = JsonUtils.safeFromJson(
+                    JsonUtils.toJson(response.getData()),
+                    RefundPolicy.class
+            );
 
             System.out.println("✅ 查询退票策略成功 - 订单:" + orderId);
             return policy;
@@ -564,8 +594,10 @@ public class TerminalServiceImpl implements TerminalService {
 
             SocketMessage response = socketAdapter.sendRequest(request);
 
-            @SuppressWarnings("unchecked")
-            List<Order> refundableOrders = (List<Order>) response.getData();
+            List<Order> refundableOrders = JsonUtils.safeFromJsonArray(
+                    JsonUtils.toJson(response.getData()),
+                    Order.class
+            );
 
             System.out.println("✅ 查询可退票订单成功，数量: " + refundableOrders.size());
             return refundableOrders;
@@ -634,8 +666,11 @@ public class TerminalServiceImpl implements TerminalService {
                 throw new TicketSystemException(ErrorCode.SYSTEM_ERROR, "按日期查询车次失败");
             }
 
-            @SuppressWarnings("unchecked")
-            List<Train> trains = (List<Train>) response.getData();
+            // 🔧 修复：使用安全反序列化方法
+            List<Train> trains = JsonUtils.safeFromJsonArray(
+                    JsonUtils.toJson(response.getData()),
+                    Train.class
+            );
 
             // 更新缓存
             updateTrainCache(trains);
@@ -648,6 +683,7 @@ public class TerminalServiceImpl implements TerminalService {
             throw new TicketSystemException(ErrorCode.NETWORK_ERROR, "查询车次信息失败，请检查网络连接", e);
         }
     }
+
 
     @Override
     public List<Order> getAllOrdersByTerminal(String terminalId) throws Exception {
@@ -668,8 +704,10 @@ public class TerminalServiceImpl implements TerminalService {
                 throw new TicketSystemException(ErrorCode.SYSTEM_ERROR, "查询订单列表失败: " + response.getData());
             }
 
-            @SuppressWarnings("unchecked")
-            List<Order> orders = (List<Order>) response.getData();
+            List<Order> orders = JsonUtils.safeFromJsonArray(
+                    JsonUtils.toJson(response.getData()),
+                    Order.class
+            );
 
             System.out.println("✅ 查询终端订单列表成功 - 终端:" + terminalId + " 数量:" + orders.size());
             return orders;

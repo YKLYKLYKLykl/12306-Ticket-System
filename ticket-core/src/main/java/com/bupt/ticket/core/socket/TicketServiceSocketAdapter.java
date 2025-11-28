@@ -4,12 +4,14 @@ import com.bupt.ticket.common.models.*;
 import com.bupt.ticket.common.constants.MessageType;
 import com.bupt.ticket.common.constants.ErrorCode;
 import com.bupt.ticket.common.utils.JsonUtils;
+import com.bupt.ticket.core.manager.TicketManager;
 
 import java.io.*;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -44,13 +46,36 @@ public class TicketServiceSocketAdapter {
     private String host;
     private int port;
 
+    private final TicketManager ticketManager;
+
     /**
      * 构造函数 - 初始化消息处理器
      */
     public TicketServiceSocketAdapter() {
+        this.ticketManager = TicketManager.getInstance();
 
         initializeMessageHandlers();
-        initializeMockData();
+
+        // 🔧 修复：只在Mock模式下初始化Mock数据
+        if (isMockMode()) {
+            initializeMockData();
+        } else {
+            System.out.println("🔧 真实模式，跳过Mock数据初始化");
+        }
+    }
+
+    /**
+     * 检查是否处于Mock模式
+     */
+    private boolean isMockMode() {
+        try {
+            Class<?> networkConfigClass = Class.forName("com.bupt.ticket.common.config.NetworkConfig");
+            java.lang.reflect.Method method = networkConfigClass.getMethod("useMock");
+            return (Boolean) method.invoke(null);
+        } catch (Exception e) {
+            System.err.println("⚠️ 获取运行模式失败，默认使用Mock模式: " + e.getMessage());
+            return true;
+        }
     }
 
     /**
@@ -195,26 +220,26 @@ public class TicketServiceSocketAdapter {
         System.out.println("🔄 处理车次信息同步请求");
 
         try {
-            // 🔧 修正：使用正确的JSON转换方式
             Object data = request.getData();
             Train train = null;
 
             if (data instanceof Train) {
                 train = (Train) data;
             } else if (data instanceof Map) {
-                // 使用JsonUtils.fromJson而不是convertValue
                 String trainJson = JsonUtils.toJson(data);
                 train = JsonUtils.fromJson(trainJson, Train.class);
             } else if (data instanceof String) {
-                // 如果data是字符串，直接解析
                 train = JsonUtils.fromJson((String) data, Train.class);
             }
 
             if (train != null && train.getTrainId() != null) {
-                mockTrains.put(train.getTrainId(), train);
-                System.out.println("✅ 同步车次信息: " + train.getTrainId());
+                // 🔧 修复关键：同步到TicketManager
+                ticketManager.addOrUpdateTrain(train);
 
-                // 🔧 新增：打印车次详细信息
+                // 同时更新mock数据（保持兼容性）
+                mockTrains.put(train.getTrainId(), train);
+
+                System.out.println("✅ 同步车次信息到TicketManager: " + train.getTrainId());
                 System.out.println("📊 车次详情: " + train.getTrainName() +
                         " [" + train.getFromStation() + " → " + train.getToStation() + "]");
                 System.out.println("🎫 座位库存: " + train.getSeatInventory());
@@ -288,6 +313,9 @@ public class TicketServiceSocketAdapter {
     /**
      * 处理锁票请求（购票终端 → 核心） - 核心业务！
      */
+    /**
+     * 处理锁票请求（购票终端 → 核心）
+     */
     private SocketMessage handleLockTicketRequest(SocketMessage request) {
         System.out.println("🎫 处理锁票请求");
 
@@ -301,38 +329,23 @@ public class TicketServiceSocketAdapter {
                 return createErrorResponse("无效的购票请求", ErrorCode.INVALID_PASSENGER_COUNT);
             }
 
-            // Mock锁票逻辑
-            String trainId = purchaseRequest.getTrainId();
-            String seatType = purchaseRequest.getSeatType();
-            int passengerCount = purchaseRequest.getPassengerCount();
+            // 🔧 修复关键：使用真实的TicketManager处理锁票
+            System.out.println("🔍 开始调用TicketManager.processLockRequest...");
+            LockResult lockResult = ticketManager.processLockRequest(purchaseRequest);
 
-            // 查找车次信息
-            Train train = mockTrains.get(trainId);
-            if (train == null) {
-                return createErrorResponse("车次不存在", ErrorCode.INVALID_TRAIN_ID);
+            if (lockResult.isSuccess()) {
+                System.out.println("✅ 真实锁票成功: " + lockResult.getOrderId() +
+                        " for " + purchaseRequest.getPassengerCount() + " passengers");
+            } else {
+                System.out.println("❌ 真实锁票失败: " + lockResult.getMessage());
             }
-
-            // 检查余票
-            Integer availableSeats = train.getSeatInventory().get(seatType);
-            if (availableSeats == null) {
-                return createErrorResponse("席位类型不存在", ErrorCode.INVALID_SEAT_TYPE);
-            }
-
-            // Mock锁票成功
-            if (availableSeats < passengerCount) {
-                return createErrorResponse("余票不足", ErrorCode.TICKET_NOT_AVAILABLE);
-            }
-
-            // Mock锁票成功
-            String mockOrderId = "ORDER_" + System.currentTimeMillis();
-            LockResult lockResult = new LockResult(true, mockOrderId, "锁票成功", 60);
-
-            System.out.println("✅ Mock锁票成功: " + mockOrderId + " for " + passengerCount + " passengers");
 
             return request.createResponse(lockResult);
 
         } catch (Exception e) {
-            return createErrorResponse("锁票请求处理失败", ErrorCode.SYSTEM_ERROR);
+            System.err.println("❌ 锁票请求处理失败: " + e.getMessage());
+            e.printStackTrace();
+            return createErrorResponse("锁票请求处理失败: " + e.getMessage(), ErrorCode.SYSTEM_ERROR);
         }
     }
 
@@ -341,25 +354,70 @@ public class TicketServiceSocketAdapter {
      */
     private SocketMessage handleConfirmPurchase(SocketMessage request) {
         try {
-            // 🔧 修复：正确处理复杂支付数据
             Object data = request.getData();
             System.out.println("💰 处理确认购票，数据类: " + (data != null ? data.getClass().getName() : "null"));
 
+            String orderId = null;
             if (data instanceof Map) {
                 @SuppressWarnings("unchecked")
                 Map<String, String> paymentData = (Map<String, String>) data;
-                String orderId = paymentData.get("orderId");
+                orderId = paymentData.get("orderId");
                 System.out.println("💰 处理确认购票: " + orderId);
+
+                // 🔍 添加详细的调试信息
+                System.out.println("🔍 支付确认详情:");
+                System.out.println("  - 订单号: " + orderId);
+                System.out.println("  - 支付时间: " + paymentData.get("paymentTime"));
+                System.out.println("  - 支付方式: " + paymentData.get("paymentMethod"));
+                System.out.println("  - 终端ID: " + paymentData.get("terminalId"));
             } else {
                 System.out.println("💰 处理确认购票，数据格式: " + data);
+                return createErrorResponse("支付数据格式错误", ErrorCode.SYSTEM_ERROR);
             }
 
-            // Mock支付成功
-            return request.createResponse(true); // 🔧 返回boolean而不是字符串
+            // 🔧 修复关键：实际调用TicketManager进行支付确认
+            if (orderId != null && !orderId.trim().isEmpty()) {
+                System.out.println("🔍 开始调用TicketManager.confirmPayment...");
+
+                // 🆕 添加详细调试：检查TicketManager状态
+                System.out.println("🔍 TicketManager状态: " + ticketManager.getManagerStatus());
+
+                boolean paymentResult = ticketManager.confirmPayment(orderId);
+                System.out.println("🔍 TicketManager支付确认结果: " + paymentResult);
+
+                if (paymentResult) {
+                    System.out.println("✅ 支付确认成功 - 订单: " + orderId);
+
+                    // 🔍 验证订单状态是否已更新
+                    Order updatedOrder = ticketManager.queryOrderStatus(orderId);
+                    if (updatedOrder != null) {
+                        System.out.println("🔍 支付后订单状态验证: " + updatedOrder.getStatusDescription());
+                    } else {
+                        System.out.println("⚠️ 支付后订单查询返回null");
+                    }
+                } else {
+                    System.out.println("❌ 支付确认失败 - 订单: " + orderId);
+
+                    // 🆕 添加详细错误诊断
+                    Order failedOrder = ticketManager.queryOrderStatus(orderId);
+                    if (failedOrder == null) {
+                        System.out.println("🔍 诊断: 订单在TicketManager中不存在");
+                    } else {
+                        System.out.println("🔍 诊断: 订单存在但状态为 " + failedOrder.getStatus() +
+                                ", 是否超时: " + failedOrder.isLockExpired());
+                    }
+                }
+
+                return request.createResponse(paymentResult);
+            } else {
+                System.out.println("❌ 支付确认失败 - 订单号为空或无效");
+                return request.createResponse(false);
+            }
 
         } catch (Exception e) {
             System.err.println("❌ 确认购票处理失败: " + e.getMessage());
-            return createErrorResponse("确认购票失败", ErrorCode.SYSTEM_ERROR);
+            e.printStackTrace();
+            return createErrorResponse("确认购票失败: " + e.getMessage(), ErrorCode.SYSTEM_ERROR);
         }
     }
 
@@ -393,7 +451,7 @@ public class TicketServiceSocketAdapter {
      */
     private SocketMessage handleQueryOrderStatus(SocketMessage request) {
         try {
-            // 🔧 修复：正确处理查询数据
+            // 解析查询数据
             Object data = request.getData();
             System.out.println("📝 处理订单状态查询，数据类: " + (data != null ? data.getClass().getName() : "null"));
 
@@ -406,17 +464,30 @@ public class TicketServiceSocketAdapter {
 
             System.out.println("📝 处理订单状态查询: " + orderId);
 
-            // Mock订单状态 - 返回一个完整的Order对象
-            Order mockOrder = new Order();
-            mockOrder.setOrderId(orderId);
-            mockOrder.setStatus(com.bupt.ticket.common.constants.OrderStatus.PENDING_PAYMENT);
-            mockOrder.setCreateTime(java.time.LocalDateTime.now());
-            mockOrder.setLockTimeout(java.time.LocalDateTime.now().plusMinutes(15));
+            // 🔧 修复关键：使用真实的TicketManager查询订单状态
+            System.out.println("🔍 开始调用TicketManager.queryOrderStatus...");
+            Order realOrder = ticketManager.queryOrderStatus(orderId);
 
-            return request.createResponse(mockOrder);
+            if (realOrder != null) {
+                System.out.println("✅ 真实订单查询成功: " + orderId + " 状态: " + realOrder.getStatus());
+                return request.createResponse(realOrder);
+            } else {
+                System.out.println("❌ 真实订单查询失败，订单不存在: " + orderId);
+
+                // 后备：返回Mock订单（兼容性）
+                Order mockOrder = new Order();
+                mockOrder.setOrderId(orderId);
+                mockOrder.setStatus(com.bupt.ticket.common.constants.OrderStatus.PENDING_PAYMENT);
+                mockOrder.setCreateTime(java.time.LocalDateTime.now());
+                mockOrder.setLockTimeout(java.time.LocalDateTime.now().plusMinutes(15));
+
+                System.out.println("⚠️ 使用Mock订单作为后备: " + orderId);
+                return request.createResponse(mockOrder);
+            }
 
         } catch (Exception e) {
             System.err.println("❌ 订单状态查询处理失败: " + e.getMessage());
+            e.printStackTrace();
             return createErrorResponse("订单状态查询失败", ErrorCode.SYSTEM_ERROR);
         }
     }
@@ -471,7 +542,18 @@ public class TicketServiceSocketAdapter {
     // 新增处理器实现
     private SocketMessage handleQueryTrainsByDate(SocketMessage request) {
         System.out.println("📅 处理按日期查询车次请求");
-        return request.createResponse(new ArrayList<>(mockTrains.values()));
+
+        // 🔧 修复：提取查询日期参数
+        String queryDate = extractTravelDateFromRequest(request);
+        System.out.println("🔍 查询日期参数: " + queryDate);
+
+        // 🔧 修复：按日期过滤车次
+        List<Train> filteredTrains = filterTrainsByDate(queryDate);
+
+        System.out.println("✅ 按日期查询完成 - 查询日期: " + queryDate +
+                ", 匹配车次: " + filteredTrains.size() + "/" + mockTrains.size());
+
+        return request.createResponse(filteredTrains);
     }
 
     private SocketMessage handleQueryOrdersByTerminal(SocketMessage request) {
@@ -509,6 +591,58 @@ public class TicketServiceSocketAdapter {
      */
     public Map<String, Train> getMockTrains() {
         return mockTrains;
+    }
+
+    /**
+     * 从请求中提取乘车日期
+     */
+    private String extractTravelDateFromRequest(SocketMessage request) {
+        try {
+            Object data = request.getData();
+            if (data instanceof Map) {
+                @SuppressWarnings("unchecked")
+                Map<String, String> queryData = (Map<String, String>) data;
+                return queryData.get("travelDate");
+            }
+            return null;
+        } catch (Exception e) {
+            System.err.println("❌ 提取乘车日期失败: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 按日期过滤车次
+     */
+    private List<Train> filterTrainsByDate(String queryDate) {
+        List<Train> filteredTrains = new ArrayList<>();
+
+        // 如果查询日期为空，返回所有车次
+        if (queryDate == null || queryDate.trim().isEmpty()) {
+            System.out.println("⚠️ 查询日期为空，返回所有车次");
+            return new ArrayList<>(mockTrains.values());
+        }
+
+        // 按日期过滤车次
+        for (Train train : mockTrains.values()) {
+            String trainDate = train.getTravelDate();
+
+            // 如果车次日期为空或者匹配查询日期，则包含
+            if (trainDate == null || trainDate.equals(queryDate)) {
+                filteredTrains.add(train);
+            }
+        }
+
+        // 🔍 添加调试信息
+        System.out.println("🔍 过滤结果:");
+        System.out.println("  - 查询日期: " + queryDate);
+        System.out.println("  - 总车次: " + mockTrains.size());
+        System.out.println("  - 匹配车次: " + filteredTrains.size());
+        for (Train train : filteredTrains) {
+            System.out.println("    * " + train.getTrainId() + " - 日期: " + train.getTravelDate());
+        }
+
+        return filteredTrains;
     }
 
     // ==================== 内部接口定义 ====================

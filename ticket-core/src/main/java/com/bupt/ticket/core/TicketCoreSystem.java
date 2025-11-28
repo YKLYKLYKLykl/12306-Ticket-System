@@ -20,7 +20,7 @@ public class TicketCoreSystem {
         }).start();
 
         // 🔧 新增：启动监控界面
-//        System.out.println("启动车次监控界面...");
-//        Application.launch(TicketCoreUI.class, args);
+        System.out.println("启动车次监控界面...");
+        Application.launch(TicketCoreUI.class, args);
     }
 }

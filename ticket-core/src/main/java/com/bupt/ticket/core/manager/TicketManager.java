@@ -250,6 +250,9 @@ public class TicketManager {
     /**
      * 执行具体的锁票操作
      */
+    /**
+     * 执行具体的锁票操作
+     */
     private LockResult executeLockTicket(Train train, String seatType, int passengerCount, PurchaseRequest request) {
         String trainId = train.getTrainId();
         Map<String, Integer> inventory = train.getSeatInventory();
@@ -261,24 +264,32 @@ public class TicketManager {
         // 2. 生成订单ID
         String orderId = generateOrderId();
 
-        // 3. 创建订单（使用正确的构造函数）
+        // 3. 创建订单并设置正确状态
         Order order = new Order(orderId, request.getTerminalId(), request);
-        // ⚠️ 删除这行：order.setStatus(OrderStatus.PENDING_PAYMENT); // Order构造函数已设置初始状态
-        // ⚠️ 删除这行：order.setCreateTime(LocalDateTime.now()); // Order构造函数已设置创建时间
+        order.setStatus(OrderStatus.PENDING_PAYMENT);  // 🆕 明确设置状态
         order.setLockTimeout(TimeUtils.getFutureTime(AppConfig.Business.LOCK_TIMEOUT_SECONDS));
 
-        // 4. 创建锁票记录
+        // 4. TicketManager存储订单（只存储一次！）
+        orders.put(orderId, order);
+        System.out.println("✅ TicketManager存储订单: " + orderId + " 状态: " + order.getStatus());
+
+        // 5. 事件通知 - 订单创建
+        notifyOrderCreated(order);
+
+        // 6. 创建锁票记录
         TicketLock ticketLock = new TicketLock(orderId, trainId, seatType, passengerCount, order.getLockTimeout());
         ticketLocks.put(orderId, ticketLock);
-        orders.put(orderId, order);
 
-        // 5. 更新统计信息
+        // 🚨 删除重复的 orders.put(orderId, order) 调用！
+
+        // 7. 更新统计信息
         currentActiveLocks.incrementAndGet();
 
         System.out.println("锁票成功: " + orderId +
                 " 车次:" + trainId +
                 " 席位:" + seatType +
                 " 人数:" + passengerCount +
+                " 状态:" + order.getStatus() +  // 🆕 添加状态显示
                 " 超时时间:" + order.getLockTimeout());
 
         return LockResult.success(orderId, "锁票成功", AppConfig.Business.LOCK_TIMEOUT_SECONDS);
@@ -291,12 +302,25 @@ public class TicketManager {
      * @param orderId 订单ID
      * @return 支付结果
      */
+    /**
+     * 确认支付（T3转换）
+     * @param orderId 订单ID
+     * @return 支付结果
+     */
     public synchronized boolean confirmPayment(String orderId) {
+        System.out.println("💰 支付确认开始 - 订单ID: " + orderId);
+        System.out.println("🔍 TicketManager当前订单数量: " + orders.size());
+        System.out.println("🔍 TicketManager订单列表: " + orders.keySet());
+
         Order order = orders.get(orderId);
         if (order == null) {
             System.out.println("❌ 支付确认失败，订单不存在: " + orderId);
+            System.out.println("🔍 可能原因: 1.订单未正确创建 2.订单ID不匹配 3.存储问题");
             return false;
         }
+
+        // 记录旧状态用于事件通知
+        OrderStatus oldStatus = order.getStatus();
 
         // 修复：简化状态检查逻辑
         if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
@@ -315,6 +339,11 @@ public class TicketManager {
         // 更新订单状态
         order.setStatus(OrderStatus.PAID);
         order.setPayTime(LocalDateTime.now());
+
+        // 🚨 删除重复的状态更新代码！
+
+        // 🆕 新增：事件通知 - 状态更新
+        notifyOrderStatusUpdated(orderId, oldStatus, OrderStatus.PAID);
 
         // 🗑清理锁票记录（票已售出，不再需要锁）
         ticketLocks.remove(orderId);
@@ -383,11 +412,14 @@ public class TicketManager {
      */
     private boolean executeOrderCancellation(String orderId, Order order, String reason) {
         // 1. 更新订单状态（根据原因设置不同的取消状态）
-        if ("锁票超时自动释放".equals(reason)) {
-            order.setStatus(OrderStatus.TIMEOUT);
-        } else {
-            order.setStatus(OrderStatus.CANCELLED);
-        }
+        OrderStatus oldStatus = order.getStatus();
+        OrderStatus newStatus = "锁票超时自动释放".equals(reason) ? OrderStatus.TIMEOUT : OrderStatus.CANCELLED;
+
+        // 1. 更新订单状态
+        order.setStatus(newStatus);
+
+        // 🆕 新增：事件通知 - 状态更新
+        notifyOrderStatusUpdated(orderId, oldStatus, newStatus);
 
         // 2. 释放锁定的票务
         TicketLock ticketLock = ticketLocks.get(orderId);
@@ -430,7 +462,14 @@ public class TicketManager {
      * @return 订单信息
      */
     public Order queryOrderStatus(String orderId) {
-        return orders.get(orderId);
+        // 🆕 明确说明：只查询TicketManager自己的存储
+        Order order = orders.get(orderId);
+        if (order == null) {
+            System.out.println("🔍 TicketManager查询: 订单不存在 - " + orderId);
+        } else {
+            System.out.println("🔍 TicketManager查询: 订单状态 - " + orderId + " = " + order.getStatus());
+        }
+        return order;
     }
 
     /**
@@ -623,6 +662,46 @@ public class TicketManager {
 
         public boolean isExpired() {
             return LocalDateTime.now().isAfter(expireTime);
+        }
+    }
+
+    // ==================== 事件通知 ====================
+
+    /**
+     * 事件驱动同步：通知订单创建
+     */
+    private void notifyOrderCreated(Order order) {
+        try {
+            // 获取OrderManager实例（单例模式）
+            OrderManager orderManager = OrderManager.getInstance();
+
+            // 调用OrderManager的订单创建处理方法
+            boolean success = orderManager.onOrderCreated(order);
+
+            if (success) {
+                System.out.println("🔄 TicketManager → OrderManager: 订单创建同步成功 - " + order.getOrderId());
+            } else {
+                System.err.println("❌ TicketManager → OrderManager: 订单创建同步失败 - " + order.getOrderId());
+            }
+        } catch (Exception e) {
+            System.err.println("❌ 订单创建事件通知异常: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 事件驱动同步：通知订单状态更新
+     */
+    private void notifyOrderStatusUpdated(String orderId, OrderStatus oldStatus, OrderStatus newStatus) {
+        try {
+            OrderManager orderManager = OrderManager.getInstance();
+            boolean success = orderManager.onOrderStatusUpdated(orderId, oldStatus, newStatus);
+
+            if (success) {
+                System.out.println("🔄 TicketManager → OrderManager: 状态更新同步 - " +
+                        orderId + " [" + oldStatus + " → " + newStatus + "]");
+            }
+        } catch (Exception e) {
+            System.err.println("❌ 订单状态更新事件通知异常: " + e.getMessage());
         }
     }
 }

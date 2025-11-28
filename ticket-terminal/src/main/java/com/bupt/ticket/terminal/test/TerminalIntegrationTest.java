@@ -1,7 +1,6 @@
 // TerminalIntegrationTest.java
 package com.bupt.ticket.terminal.test;
 
-import com.bupt.ticket.terminal.TicketTerminal;
 import com.bupt.ticket.terminal.config.TerminalConfig;
 import com.bupt.ticket.terminal.api.TerminalServiceProxy;
 import com.bupt.ticket.terminal.service.TerminalService;

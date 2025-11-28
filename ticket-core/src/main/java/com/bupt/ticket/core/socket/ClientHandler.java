@@ -198,23 +198,41 @@ public class ClientHandler implements Runnable {
     /**
      * 处理心跳消息
      */
-    private void handleHeartbeat(SocketMessage request) {
-        updateLastActivity();
+    private SocketMessage handleHeartbeat(SocketMessage request) {
+        try {
+            // 🔧 修复：安全处理可能为null的数据
+            Object data = request.getData();
+            String dataStr = (data != null) ? data.toString() : "null";
 
-        // 判断心跳类型
-        String content = request.getData().toString();
-        if ("PING".equals(content)) {
-            // 收到心跳请求，回复PONG
-            SocketMessage heartbeatResponse = request.createResponse("PONG");
-            heartbeatResponse.setType(MessageType.HEARTBEAT);
-            sendMessage(heartbeatResponse);
-            System.out.println("💓 回复心跳响应: " + getClientInfo());
-        } else if ("PONG".equals(content)) {
-            // 收到心跳响应，不需要回复
-            System.out.println("💓 收到心跳响应: " + getClientInfo());
-        } else {
-            // 其他类型的心跳消息
-            System.out.println("💓 心跳检测: " + getClientInfo() + " - " + content);
+            System.out.println("💓 收到心跳消息: " + dataStr);
+
+            // 判断是心跳请求还是心跳响应
+            if ("PING".equals(data)) {
+                System.out.println("💓 收到心跳请求，发送响应");
+                // 这是心跳请求，需要回复
+                SocketMessage heartbeatResponse = request.createResponse("PONG");
+                heartbeatResponse.setType(MessageType.HEARTBEAT);
+                return heartbeatResponse;
+            } else if ("PONG".equals(data)) {
+                System.out.println("💓 收到心跳响应，连接正常");
+                // 这是心跳响应，不需要回复
+                return null;
+            } else {
+                // 🔧 修复：处理未知类型或null数据
+                System.out.println("💓 收到未知心跳消息，默认回复PONG");
+                SocketMessage heartbeatResponse = request.createResponse("PONG");
+                heartbeatResponse.setType(MessageType.HEARTBEAT);
+                return heartbeatResponse;
+            }
+        } catch (Exception e) {
+            // 🔧 修复：异常处理，避免崩溃
+            System.err.println("❌ 处理心跳消息异常: " + e.getMessage());
+            e.printStackTrace();
+
+            // 默认回复PONG确保连接不中断
+            SocketMessage errorResponse = request.createResponse("PONG");
+            errorResponse.setType(MessageType.HEARTBEAT);
+            return errorResponse;
         }
     }
 

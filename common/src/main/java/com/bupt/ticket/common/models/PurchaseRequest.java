@@ -112,9 +112,18 @@ public class PurchaseRequest implements Serializable {
             LocalDate date = LocalDate.parse(travelDate.trim(), formatter);
             LocalDate today = LocalDate.now();
 
-            // 乘车日期不能早于今天
-            return !date.isBefore(today);
+            // 🔧 修复：放宽日期验证，允许今天及以后的日期
+            boolean isValid = !date.isBefore(today);
+
+            if (!isValid) {
+                System.out.println("❌ 乘车日期已过期: " + travelDate + " (今天: " + today + ")");
+            } else {
+                System.out.println("✅ 乘车日期有效: " + travelDate);
+            }
+
+            return isValid;
         } catch (DateTimeParseException e) {
+            System.out.println("❌ 乘车日期格式错误: " + travelDate + " 错误: " + e.getMessage());
             return false;
         }
     }

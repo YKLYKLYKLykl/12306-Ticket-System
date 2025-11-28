@@ -8,7 +8,7 @@ import javafx.application.Application;
  * 购票终端系统主入口 - 进程2
  * 适配JavaFX版本
  */
-public class TicketTerminal {
+public class TicketTerminalSystem {
 
     public static void main(String[] args) {
         try {

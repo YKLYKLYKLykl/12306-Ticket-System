@@ -59,16 +59,22 @@ public class SourceUI extends Application {
 
     @Override
     public void init() throws Exception {
-        // 🔧 修复：使用单例模式，而不是独立创建实例
-        // 原代码（有问题）：
-        // SourceServiceSocketAdapter socketAdapter = new SourceServiceSocketAdapter();
-        // this.sourceService = new SourceServiceImpl(socketAdapter);
-        // this.sourceService.loadInitialData();
-
-        // 修复代码：
+        // 🔧 修复：直接获取单例，不需要复杂等待逻辑
         this.sourceService = TicketSourceSystem.getInstance().getSourceService();
-        System.out.println("✅ UI使用共享SourceService实例");
-        // 注意：不要在这里调用loadInitialData()，因为TicketSourceSystem已经加载过了
+
+        if (this.sourceService != null) {
+            System.out.println("✅ UI成功获取SourceService实例");
+        } else {
+            System.out.println("❌ UI无法获取SourceService实例");
+            // 创建独立的服务实例作为降级
+            System.out.println("🔄 创建降级服务实例...");
+            SourceServiceSocketAdapter socketAdapter = new SourceServiceSocketAdapter();
+            this.sourceService = new SourceServiceImpl(socketAdapter);
+            socketAdapter.setSourceService(this.sourceService);
+            socketAdapter.start();
+            this.sourceService.loadInitialData();
+            System.out.println("✅ 降级服务实例创建完成");
+        }
     }
 
     @Override

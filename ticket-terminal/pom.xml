@@ -71,7 +71,7 @@
                         <manifest>
                             <addClasspath>true</addClasspath>
                             <classpathPrefix>lib/</classpathPrefix>
-                            <mainClass>com.bupt.ticket.terminal.TicketTerminal</mainClass>
+                            <mainClass>com.bupt.ticket.terminal.TicketTerminalSystem</mainClass>
                         </manifest>
                     </archive>
                 </configuration>

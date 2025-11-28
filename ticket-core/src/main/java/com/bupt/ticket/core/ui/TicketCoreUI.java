@@ -75,6 +75,16 @@ public class TicketCoreUI extends Application {
     private ScheduledExecutorService scheduler;
     private Timeline autoRefreshTimeline;
 
+    // 🔧 修复：添加缺失的UI组件定义
+    private Label statusLabel; // 状态标签
+    private Label statusValue; //
+
+    // 日志级别控制
+    private static final boolean DEBUG_DATA_LOAD = false; // 数据加载调试信息
+    private static final boolean DEBUG_TRAIN_DETAILS = false; // 车次详情调试信息
+    private static final boolean DEBUG_ORDER_DETAILS = false; // 订单详情调试信息
+    private static final boolean INFO_MAJOR_EVENTS = true; // 主要事件信息
+
     // ==================== 初始化方法 ====================
 
     @Override
@@ -83,9 +93,33 @@ public class TicketCoreUI extends Application {
         setupEventHandlers();
         startAutoRefresh();
 
-        // 添加测试数据初始化
-        initializeTestData();
+         // 🔧 修改：简化初始化，移除测试数据
+        addLog("🚀 票务监控系统启动...");
         loadInitialData();
+
+        // 添加系统状态检查
+        checkSystemStatus();
+    }
+
+    /**
+     * 检查系统状态
+     */
+    private void checkSystemStatus() {
+        new Thread(() -> {
+            try {
+                Thread.sleep(2000); // 等待系统稳定
+                Platform.runLater(() -> {
+                    List<Train> trains = getRealTimeTrains();
+                    if (trains.isEmpty()) {
+                        addLog("⚠️ 系统启动完成，等待票源数据同步...");
+                    } else {
+                        addLog("✅ 系统运行正常，已同步 " + trains.size() + " 个车次");
+                    }
+                });
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }).start();
     }
 
     /**
@@ -156,11 +190,11 @@ public class TicketCoreUI extends Application {
         HBox statusBox = new HBox(10);
         statusBox.setAlignment(Pos.CENTER);
 
-        Label statusLabel = new Label("系统状态:");
+        statusLabel = new Label("系统状态:"); // 🔧 修复：赋值给类变量
         statusLabel.setStyle("-fx-text-fill: white;");
 
-        Label statusValue = new Label("运行中");
-        statusValue.setStyle("-fx-text-fill: #2ecc71; -fx-font-weight: bold;");
+        statusValue = new Label("初始化中"); // 🔧 修复：赋值给类变量
+        statusValue.setStyle("-fx-text-fill: #f39c12; -fx-font-weight: bold;");
         statusValue.setId("system-status");
 
         statusBox.getChildren().addAll(statusLabel, statusValue);
@@ -655,48 +689,86 @@ public class TicketCoreUI extends Application {
      */
     private void loadAllData() {
         try {
-            // 🔧 修改：使用实时数据获取
+            // 🔧 修复：分别获取车次和订单数据
             List<Train> trains = getRealTimeTrains();
+            List<Order> allOrders = getRealTimeOrders();
+
             Platform.runLater(() -> {
+                // 更新车次数据
                 trainData.setAll(trains);
                 updateTrainStats(trains.size());
 
-                // 🔧 新增：打印调试信息
-                System.out.println("📊 UI加载车次数据: " + trains.size() + " 个车次");
-                for (Train train : trains) {
-                    System.out.println("🚄 " + train.getTrainId() + " - " +
-                            train.getFromStation() + "→" + train.getToStation() +
-                            " 余票: " + train.getSeatInventory());
-                }
-            });
-
-            // 加载订单数据（保持不变）
-            List<Order> allOrders = new ArrayList<>();
-            for (OrderStatus status : OrderStatus.values()) {
-                List<Order> orders = orderService.getOrdersByStatus(status);
-                if (orders != null) {
-                    allOrders.addAll(orders);
-                }
-            }
-            Platform.runLater(() -> {
+                // 更新订单数据
                 orderData.setAll(allOrders);
                 updateOrderStats(allOrders.size());
                 updateOrderStatusChart();
-            });
 
-            // 更新最后刷新时间
-            Platform.runLater(() -> {
-                Label lastUpdate = (Label) root.lookup("#last-update-time");
-                if (lastUpdate != null) {
-                    lastUpdate.setText("最后更新: " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+                // 更新最后刷新时间
+                updateLastRefreshTime();
+
+                // 🔧 优化：减少日志频率，只在数据变化或主要事件时输出
+                if (INFO_MAJOR_EVENTS) {
+                    // 只在数据有变化或特定条件下输出
+                    boolean hasDataChange = trains.size() != trainData.size() ||
+                            allOrders.size() != orderData.size();
+
+                    if (hasDataChange || System.currentTimeMillis() % 30000 < 1000) { // 每30秒输出一次状态
+                        addLog("数据同步完成 - 车次: " + trains.size() + ", 订单: " + allOrders.size());
+                    }
                 }
+
+                // 更新界面状态
+                updateUISyncStatus(trains.size() > 0);
             });
 
         } catch (Exception e) {
             Platform.runLater(() -> {
                 addLog("❌ 数据加载失败: " + e.getMessage());
+                updateUISyncStatus(false);
             });
         }
+    }
+
+    /**
+     * 更新UI同步状态显示
+     */
+    private void updateUISyncStatus(boolean hasData) {
+        Platform.runLater(() -> {
+            if (hasData) {
+                // 🔧 修复：使用正确的变量名
+                if (statusValue != null) {
+                    statusValue.setText("数据同步正常 (" + trainData.size() + "个车次)");
+                    statusValue.setStyle("-fx-text-fill: #2ecc71; -fx-font-weight: bold;");
+                }
+                if (statusLabel != null) {
+                    statusLabel.setText("系统状态: 数据同步正常");
+                    statusLabel.setStyle("-fx-text-fill: #2ecc71; -fx-font-weight: bold;");
+                }
+            } else {
+                // 🔧 修复：使用正确的变量名
+                if (statusValue != null) {
+                    statusValue.setText("等待数据同步...");
+                    statusValue.setStyle("-fx-text-fill: #e74c3c; -fx-font-weight: bold;");
+                }
+                if (statusLabel != null) {
+                    statusLabel.setText("系统状态: 等待数据同步");
+                    statusLabel.setStyle("-fx-text-fill: #e74c3c; -fx-font-weight: bold;");
+                }
+            }
+        });
+    }
+
+    /**
+     * 更新最后刷新时间
+     */
+    private void updateLastRefreshTime() {
+        Platform.runLater(() -> {
+            Label lastUpdate = (Label) root.lookup("#last-update-time");
+            if (lastUpdate != null) {
+                String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+                lastUpdate.setText("最后同步: " + time + " | 车次: " + trainData.size() + " | 订单: " + orderData.size());
+            }
+        });
     }
 
     /**
@@ -1010,14 +1082,60 @@ public class TicketCoreUI extends Application {
      */
     private List<Train> getRealTimeTrains() {
         try {
-            // 这里需要访问TicketServiceSocketAdapter的mockTrains
-            // 由于架构限制，我们暂时使用反射或静态方法获取
-            // 实际项目中应该通过服务层获取
+            // 🔧 修复：使用多种方式获取数据
+            List<Train> trains = ticketService.getAllTrains();
 
-            // 临时方案：返回测试数据，实际应该从业务层获取
-            return new ArrayList<>(ticketService.getAllTrains());
+            // 🔧 优化：条件输出调试信息
+            if (DEBUG_DATA_LOAD) {
+                System.out.println("📊 UI获取车次数据: " + (trains != null ? trains.size() : 0) + " 个车次");
+            }
+
+            if (trains == null || trains.isEmpty()) {
+                if (INFO_MAJOR_EVENTS) {
+                    System.out.println("⚠️ UI: 车次数据为空，检查数据流");
+                }
+                return new ArrayList<>();
+            }
+
+            // 🔧 优化：只在调试模式下输出详细车次信息
+            if (DEBUG_TRAIN_DETAILS) {
+                for (Train train : trains) {
+                    System.out.println("🚄 " + train.getTrainId() + " - " +
+                            train.getFromStation() + "→" + train.getToStation() +
+                            " 余票: " + (train.getSeatInventory() != null ? train.getSeatInventory() : "无库存"));
+                }
+            }
+
+            return trains;
         } catch (Exception e) {
-            System.err.println("获取实时车次数据失败: " + e.getMessage());
+            // 🔧 优化：错误信息仍然输出
+            System.err.println("❌ UI获取车次数据失败: " + e.getMessage());
+            return new ArrayList<>();
+        }
+    }
+
+    /**
+     * 获取实时订单数据
+     */
+    private List<Order> getRealTimeOrders() {
+        try {
+            List<Order> allOrders = new ArrayList<>();
+
+            for (OrderStatus status : OrderStatus.values()) {
+                List<Order> orders = orderService.getOrdersByStatus(status);
+                if (orders != null) {
+                    allOrders.addAll(orders);
+                }
+            }
+
+            // 🔧 优化：条件输出订单信息
+            if (DEBUG_DATA_LOAD && allOrders.size() > 0) {
+                System.out.println("📦 UI获取订单数据: " + allOrders.size() + " 个订单");
+            }
+
+            return allOrders;
+        } catch (Exception e) {
+            System.err.println("❌ UI获取订单数据失败: " + e.getMessage());
             return new ArrayList<>();
         }
     }

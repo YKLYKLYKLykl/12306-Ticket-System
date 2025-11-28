@@ -844,13 +844,34 @@ public class TerminalFXUI {
 
         dialog.setResultConverter(dialogButton -> {
             if (dialogButton == purchaseButtonType) {
-                String selectedSeat = seatTypeCombo.getValue().split(" ")[0]; // 提取席位类型
+                String selectedSeat = seatTypeCombo.getValue().split(" ")[0];
                 PurchaseRequest request = new PurchaseRequest();
                 request.setTerminalId(TerminalConfig.TERMINAL_ID);
                 request.setTrainId(train.getTrainId());
-                request.setTravelDate(train.getTravelDate());
+
+                // 🔧 修复：提供默认乘车日期
+                String travelDate = train.getTravelDate();
+                if (travelDate == null || travelDate.trim().isEmpty()) {
+                    // 使用当前日期作为默认值
+                    travelDate = java.time.LocalDate.now().toString();
+                    System.out.println("⚠️ 车次缺少乘车日期，使用默认日期: " + travelDate);
+                }
+
+                request.setTravelDate(travelDate);
                 request.setSeatType(selectedSeat);
                 request.setPassengerCount(passengerSpinner.getValue());
+
+                // 🔍 添加调试信息
+                System.out.println("🔍 购票请求详情:");
+                System.out.println("  - 车次: " + request.getTrainId());
+                System.out.println("  - 乘车日期: " + request.getTravelDate());
+                System.out.println("  - 席位: " + request.getSeatType());
+                System.out.println("  - 人数: " + request.getPassengerCount());
+                System.out.println("  - 验证结果: " + request.isValid());
+                if (!request.isValid()) {
+                    System.out.println("  - 验证错误: " + request.getValidationError());
+                }
+
                 return request;
             }
             return null;

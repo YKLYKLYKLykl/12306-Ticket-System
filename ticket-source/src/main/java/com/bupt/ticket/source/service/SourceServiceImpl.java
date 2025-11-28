@@ -464,7 +464,14 @@ public class SourceServiceImpl implements SourceService {
     }
 
     private SocketMessage handleHeartbeat(SocketMessage request) {
-        this.connectedToCore = true;
+        // 🔧 修复：更新连接状态
+        if (socketAdapter != null && socketAdapter.isConnectedToCore()) {
+            this.connectedToCore = true;
+        } else {
+            this.connectedToCore = false;
+        }
+
+        System.out.println("💓 处理心跳，连接状态: " + this.connectedToCore);
         return request.createResponse("HEARTBEAT_ACK");
     }
 
@@ -504,14 +511,15 @@ public class SourceServiceImpl implements SourceService {
         // 🔧 修复：增加详细的连接状态诊断
         if (socketAdapter == null) {
             System.out.println("❌ socketAdapter 为 null");
+            this.connectedToCore = false;
             return false;
         }
 
-        // 诊断连接状态
-        socketAdapter.debugConnectionStatus();
-
         boolean isConnected = socketAdapter.isConnectedToCore();
         System.out.println("🔍 同步前连接检查: " + isConnected);
+
+        // 同步本地状态
+        this.connectedToCore = isConnected;
 
         if (!isConnected) {
             System.out.println("⚠️ 未连接到核心系统，无法同步车次信息");
@@ -538,6 +546,11 @@ public class SourceServiceImpl implements SourceService {
         }
 
         System.out.println("✅ 同步完成: 成功 " + successCount + "/" + trains.size());
+
+        // 🔧 修复：同步完成后再次检查连接状态
+        this.connectedToCore = socketAdapter.isConnectedToCore();
+        System.out.println("🔍 同步后连接状态: " + this.connectedToCore);
+
         return allSuccess;
     }
 
@@ -568,6 +581,20 @@ public class SourceServiceImpl implements SourceService {
 
     @Override
     public boolean isConnectedToCore() {
+        // 🔧 修复：依赖socketAdapter的实际连接状态，而不是本地变量
+        if (socketAdapter != null) {
+            boolean actualConnected = socketAdapter.isConnectedToCore();
+
+            // 同步本地状态（保持兼容性）
+            if (actualConnected != this.connectedToCore) {
+                System.out.println("🔄 同步连接状态: " + this.connectedToCore + " -> " + actualConnected);
+                this.connectedToCore = actualConnected;
+            }
+
+            return actualConnected;
+        }
+
+        // 回退到本地变量
         return connectedToCore;
     }
 
@@ -578,8 +605,11 @@ public class SourceServiceImpl implements SourceService {
 
     @Override
     public String getSystemStatus() {
+        // 🔧 修复：使用修复后的连接状态检查
+        boolean isConnected = isConnectedToCore();
+
         return String.format("车次数量: %d, 已同步: %d, 总票数: %d, 连接状态: %s",
                 trains.size(), syncedTrainCount, getTotalTicketsCount(),
-                connectedToCore ? "已连接" : "未连接");
+                isConnected ? "已连接" : "未连接");
     }
 }

@@ -6,6 +6,7 @@ import com.bupt.ticket.common.constants.ErrorCode;
 import com.bupt.ticket.common.exception.TicketSystemException;
 import com.bupt.ticket.core.config.CoreConfig;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -76,10 +77,22 @@ public class TicketServiceImpl implements TicketService {
     @Override
     public List<Train> getAllTrains() {
         try {
-            return ticketManager.getAllTrains();
+            // 🔧 修复：确保从TicketManager获取数据
+            List<Train> trains = ticketManager.getAllTrains();
+
+            // 添加调试信息
+            System.out.println("🎯 TicketService获取车次数据: " + (trains != null ? trains.size() : 0) + " 个车次");
+
+            if (trains == null || trains.isEmpty()) {
+                System.out.println("⚠️ TicketManager返回空数据，检查数据同步状态");
+                return new ArrayList<>(); // 返回空列表而不是null
+            }
+
+            return trains;
         } catch (Exception e) {
             logServiceError("getAllTrains", e);
-            throw new TicketSystemException(ErrorCode.SYSTEM_ERROR, "获取车次列表失败");
+            System.err.println("❌ TicketService获取车次数据异常: " + e.getMessage());
+            return new ArrayList<>(); // 返回空列表而不是抛出异常
         }
     }
 

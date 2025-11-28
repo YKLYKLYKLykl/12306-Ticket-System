@@ -512,4 +512,86 @@ public class OrderManager {
             statusOrderSet.remove(orderId);
         }
     }
+
+    /**
+     * 事件监听：处理新订单创建事件
+     * @param order 新创建的订单
+     * @return 是否处理成功
+     */
+    public boolean onOrderCreated(Order order) {
+        if (order == null || order.getOrderId() == null) {
+            System.err.println("❌ OrderManager: 接收到空订单创建事件");
+            return false;
+        }
+
+        String orderId = order.getOrderId();
+
+        // 检查订单是否已存在（避免重复）
+        if (orders.containsKey(orderId)) {
+            System.out.println("⚠️ OrderManager: 订单已存在，跳过创建 - " + orderId);
+            return true; // 不算错误，返回成功
+        }
+
+        try {
+            // 使用现有的存储逻辑
+            boolean storeSuccess = storeOrder(order);
+
+            if (storeSuccess) {
+                System.out.println("✅ OrderManager: 成功处理订单创建事件 - " + orderId);
+                return true;
+            } else {
+                System.err.println("❌ OrderManager: 存储订单失败 - " + orderId);
+                return false;
+            }
+
+        } catch (Exception e) {
+            System.err.println("❌ OrderManager: 处理订单创建事件异常 - " + e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 事件监听：处理订单状态更新事件
+     * @param orderId 订单ID
+     * @param oldStatus 旧状态
+     * @param newStatus 新状态
+     * @return 是否处理成功
+     */
+    public boolean onOrderStatusUpdated(String orderId, OrderStatus oldStatus, OrderStatus newStatus) {
+        if (orderId == null) {
+            return false;
+        }
+
+        Order order = orders.get(orderId);
+        if (order == null) {
+            System.err.println("❌ OrderManager: 状态更新失败，订单不存在 - " + orderId);
+            return false;
+        }
+
+        try {
+            // 更新订单状态
+            order.setStatus(newStatus);
+
+            // 更新状态索引
+            updateOrderIndex(order, oldStatus, newStatus);
+
+            // 特殊状态的特殊处理
+            if (newStatus == OrderStatus.PAID) {
+                order.setPayTime(LocalDateTime.now());
+                completedOrders.incrementAndGet();
+            } else if (newStatus == OrderStatus.TIMEOUT) {
+                timeoutOrders.incrementAndGet();
+            } else if (newStatus == OrderStatus.CANCELLED) {
+                cancelledOrders.incrementAndGet();
+            }
+
+            System.out.println("✅ OrderManager: 状态更新成功 - " + orderId +
+                    " [" + oldStatus + " → " + newStatus + "]");
+            return true;
+
+        } catch (Exception e) {
+            System.err.println("❌ OrderManager: 状态更新事件处理异常 - " + e.getMessage());
+            return false;
+        }
+    }
 }
