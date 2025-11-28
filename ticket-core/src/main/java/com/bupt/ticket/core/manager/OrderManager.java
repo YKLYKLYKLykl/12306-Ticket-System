@@ -525,6 +525,7 @@ public class OrderManager {
         }
 
         String orderId = order.getOrderId();
+        String terminalId = order.getTerminalId(); // 🔧 重要：获取终端ID
 
         // 检查订单是否已存在（避免重复）
         if (orders.containsKey(orderId)) {
@@ -537,7 +538,16 @@ public class OrderManager {
             boolean storeSuccess = storeOrder(order);
 
             if (storeSuccess) {
-                System.out.println("✅ OrderManager: 成功处理订单创建事件 - " + orderId);
+                System.out.println("✅ OrderManager: 成功处理订单创建事件 - " + orderId + " 终端: " + terminalId);
+
+                // 🔧 重要：验证终端索引是否正确创建
+                Set<String> terminalOrderSet = terminalOrders.get(terminalId);
+                if (terminalOrderSet != null && terminalOrderSet.contains(orderId)) {
+                    System.out.println("✅ OrderManager: 终端索引验证成功 - " + terminalId + " -> " + orderId);
+                } else {
+                    System.err.println("❌ OrderManager: 终端索引创建失败 - " + terminalId);
+                }
+
                 return true;
             } else {
                 System.err.println("❌ OrderManager: 存储订单失败 - " + orderId);

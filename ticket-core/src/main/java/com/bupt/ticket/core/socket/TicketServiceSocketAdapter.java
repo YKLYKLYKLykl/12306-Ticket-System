@@ -4,6 +4,7 @@ import com.bupt.ticket.common.models.*;
 import com.bupt.ticket.common.constants.MessageType;
 import com.bupt.ticket.common.constants.ErrorCode;
 import com.bupt.ticket.common.utils.JsonUtils;
+import com.bupt.ticket.core.manager.OrderManager;
 import com.bupt.ticket.core.manager.TicketManager;
 
 import java.io.*;
@@ -557,8 +558,68 @@ public class TicketServiceSocketAdapter {
     }
 
     private SocketMessage handleQueryOrdersByTerminal(SocketMessage request) {
-        System.out.println("📋 处理查询终端订单请求");
-        return request.createResponse(new ArrayList<>()); // 返回空列表，实际应查询真实订单
+        try {
+            System.out.println("📋 处理查询终端订单请求");
+
+            // 🔧 修复：从多个可能的位置获取终端ID
+            String terminalId = extractTerminalIdFromRequest(request);
+
+            if (terminalId == null || terminalId.trim().isEmpty()) {
+                System.err.println("❌ 查询终端订单失败：无法获取终端ID");
+                return createErrorResponse("终端ID不能为空", ErrorCode.INVALID_PARAMETER);
+            }
+
+            System.out.println("🔍 查询终端订单，终端ID: " + terminalId);
+
+            // 🔧 修复：调用真实的OrderManager查询
+            OrderManager orderManager = OrderManager.getInstance();
+            List<Order> orders = orderManager.getOrdersByTerminal(terminalId);
+
+            System.out.println("✅ 查询终端订单成功，订单数量: " + orders.size());
+
+            // 🔍 调试：打印订单详情
+            for (Order order : orders) {
+                System.out.println("  - 订单: " + order.getOrderId() + " 状态: " + order.getStatus());
+            }
+
+            return request.createResponse(orders);
+
+        } catch (Exception e) {
+            System.err.println("❌ 查询终端订单失败: " + e.getMessage());
+            e.printStackTrace();
+            return createErrorResponse("查询终端订单失败: " + e.getMessage(), ErrorCode.SYSTEM_ERROR);
+        }
+    }
+
+    /**
+     * 从请求中提取终端ID
+     */
+    private String extractTerminalIdFromRequest(SocketMessage request) {
+        // 方式1：从source字段获取
+        String terminalId = request.getSource();
+        if (terminalId != null && !terminalId.trim().isEmpty()) {
+            System.out.println("🔍 从source字段获取终端ID: " + terminalId);
+            return terminalId;
+        }
+
+        // 方式2：从data中获取
+        Object data = request.getData();
+        if (data instanceof Map) {
+            @SuppressWarnings("unchecked")
+            Map<String, String> queryData = (Map<String, String>) data;
+            terminalId = queryData.get("terminalId");
+            if (terminalId != null && !terminalId.trim().isEmpty()) {
+                System.out.println("🔍 从data字段获取终端ID: " + terminalId);
+                return terminalId;
+            }
+        }
+
+        System.err.println("❌ 无法从请求中提取终端ID");
+        System.err.println("  - Source: " + request.getSource());
+        System.err.println("  - Data: " + request.getData());
+        System.err.println("  - Data类型: " + (data != null ? data.getClass().getName() : "null"));
+
+        return null;
     }
 
     // ==================== 工具方法 ====================

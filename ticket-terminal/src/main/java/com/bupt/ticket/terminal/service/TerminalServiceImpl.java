@@ -717,7 +717,4 @@ public class TerminalServiceImpl implements TerminalService {
             throw new TicketSystemException(ErrorCode.NETWORK_ERROR, "查询订单列表失败，请检查网络连接", e);
         }
     }
-
-
-
 }

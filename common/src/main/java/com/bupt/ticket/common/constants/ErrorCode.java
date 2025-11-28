@@ -11,6 +11,7 @@ public enum ErrorCode {
     INVALID_PASSENGER_COUNT(1001, "购票人数超出1-5人范围"),
     INVALID_TRAIN_ID(1002, "无效的车次ID"),
     INVALID_SEAT_TYPE(1003, "无效的席位类型"),
+    INVALID_PARAMETER(1004, "无效的终端ID"),
 
     // 业务逻辑错误
     TICKET_NOT_AVAILABLE(2001, "余票不足"),
