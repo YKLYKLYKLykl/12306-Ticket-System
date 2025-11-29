@@ -8,7 +8,7 @@ public class AppConfig {
     // Socket通信配置
     public static class Socket {
         public static final int CORE_PORT = 8888;
-        public static final String CORE_HOST = "localhost";
+        public static final String DEFAULT_CORE_HOST = "localhost";
         public static final int TIMEOUT_MS = 5000;
         public static final int HEARTBEAT_INTERVAL = 30000; // 30秒心跳
     }

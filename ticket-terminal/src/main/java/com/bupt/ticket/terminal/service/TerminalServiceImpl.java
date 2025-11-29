@@ -1,5 +1,6 @@
 package com.bupt.ticket.terminal.service;
 
+import com.bupt.ticket.common.config.NetworkConfig;
 import com.bupt.ticket.common.constants.OrderStatus;
 import com.bupt.ticket.common.models.*;
 import com.bupt.ticket.common.constants.MessageType;
@@ -27,8 +28,8 @@ public class TerminalServiceImpl implements TerminalService {
     private volatile boolean running = false;
 
     public TerminalServiceImpl() {
-        String host = getCoreServerHost();
-        int port = getCoreServerPort();
+        String host = NetworkConfig.getCoreServerHost();
+        int port = NetworkConfig.getCoreServerPort();
         boolean useMockMode = useMockMode();
 
         this.socketAdapter = new TerminalServiceSocketAdapter(host, port, useMockMode);

@@ -22,8 +22,17 @@ public class NetworkConfig {
     }
 
     // 获取核心服务器主机地址
+    // 增强现有的主机获取方法
     public static String getCoreServerHost() {
-        return System.getProperty("ticket.core.host", AppConfig.Socket.CORE_HOST);
+        String host = System.getProperty("ticket.core.host");
+        if (host != null) {
+            return host; // 优先使用系统属性
+        }
+        return AppConfig.Socket.DEFAULT_CORE_HOST; // 回退到默认值
+    }
+
+    public static String getServerBindAddress() {
+        return System.getProperty("ticket.server.bind.address", "0.0.0.0");
     }
 
     // 获取核心服务器端口
