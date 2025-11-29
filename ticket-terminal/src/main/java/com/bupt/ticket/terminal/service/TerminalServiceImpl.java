@@ -32,7 +32,9 @@ public class TerminalServiceImpl implements TerminalService {
         int port = NetworkConfig.getCoreServerPort();
         boolean useMockMode = useMockMode();
 
-        this.socketAdapter = new TerminalServiceSocketAdapter(host, port, useMockMode);
+//        this.socketAdapter = new TerminalServiceSocketAdapter(host, port, useMockMode);
+        // 使用配置驱动的方式
+        this.socketAdapter = new TerminalServiceSocketAdapter();
 
         this.trainCache = new HashMap<>();
         initializeTerminalStatus();
