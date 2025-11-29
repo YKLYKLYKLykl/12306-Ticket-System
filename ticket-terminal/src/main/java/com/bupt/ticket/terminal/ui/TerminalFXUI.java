@@ -1,5 +1,6 @@
 package com.bupt.ticket.terminal.ui;
 
+import com.bupt.ticket.terminal.api.TerminalServiceProxy;
 import com.bupt.ticket.terminal.service.TerminalService;
 import com.bupt.ticket.common.models.*;
 import com.bupt.ticket.common.constants.OrderStatus;
@@ -29,7 +30,11 @@ import java.util.stream.Collectors;
  * 购票终端用户界面 - JavaFX版本 (12306风格)
  */
 public class TerminalFXUI {
-    private final TerminalService terminalService;
+    // 🔧 重构：移除直接的服务依赖，通过代理工厂获取
+    private TerminalService getTerminalService() {
+        return TerminalServiceProxy.getInstance();
+    }
+
     private Stage primaryStage;
     private BorderPane rootLayout;
     private TextArea logTextArea;
@@ -45,9 +50,8 @@ public class TerminalFXUI {
     private final Set<String> handledTimeoutOrders = new HashSet<>();
     private final Map<String, Timeline> orderTimelines = new HashMap<>();
 
-
-    public TerminalFXUI(TerminalService terminalService) {
-        this.terminalService = terminalService;
+    // 🔧 重构：简化构造函数，移除服务参数
+    public TerminalFXUI() {
         this.trainList = FXCollections.observableArrayList();
         this.orderList = FXCollections.observableArrayList();
         this.timeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -60,7 +64,7 @@ public class TerminalFXUI {
         initRootLayout();
         show12306Layout();
 
-        // 注册终端
+        // 🔧 重构：通过代理工厂获取服务实例进行注册
         registerTerminal();
     }
 
@@ -387,7 +391,7 @@ public class TerminalFXUI {
 
         new Thread(() -> {
             try {
-                boolean success = terminalService.registerTerminal();
+                boolean success = getTerminalService().registerTerminal();
                 Platform.runLater(() -> {
                     if (success) {
                         logMessage("✅ 终端注册成功");
@@ -412,7 +416,7 @@ public class TerminalFXUI {
 
         new Thread(() -> {
             try {
-                List<Train> trains = terminalService.refreshTrainList();
+                List<Train> trains = getTerminalService().refreshTrainList();
                 Platform.runLater(() -> {
                     trainList.setAll(trains);
                     if (trains.isEmpty()) {
@@ -530,7 +534,7 @@ public class TerminalFXUI {
                 String today = java.time.LocalDate.now().toString();
 
                 // 调用服务层方法获取当日车次
-                List<Train> trains = terminalService.queryTrainsByDate(today);
+                List<Train> trains = getTerminalService().queryTrainsByDate(today);
 
                 Platform.runLater(() -> {
                     // 安全地更新表格
@@ -734,7 +738,7 @@ public class TerminalFXUI {
 
         new Thread(() -> {
             try {
-                List<Train> trains = terminalService.queryTrainsByDate(travelDate);
+                List<Train> trains = getTerminalService().queryTrainsByDate(travelDate);
 
                 // 调试信息
                 debugTrainData(trains);
@@ -1130,7 +1134,7 @@ public class TerminalFXUI {
         updateStatus("锁票中...", "orange");
 
         new Thread(() -> {
-            LockResult result = terminalService.lockTickets(request);
+            LockResult result = getTerminalService().lockTickets(request);
             Platform.runLater(() -> {
                 System.out.println("🔍 锁票结果: " + result.isSuccess() + ", 订单号: " + result.getOrderId());
 
@@ -1330,7 +1334,7 @@ public class TerminalFXUI {
         new Thread(() -> {
             try {
                 // 首先检查订单状态
-                Order currentOrder = terminalService.queryOrderStatus(orderId);
+                Order currentOrder = getTerminalService().queryOrderStatus(orderId);
                 if (currentOrder == null) {
                     Platform.runLater(() -> {
                         logMessage("❌ 订单不存在: " + orderId);
@@ -1364,12 +1368,12 @@ public class TerminalFXUI {
 
                 // 执行支付
                 logMessage("💳 调用支付服务...");
-                boolean paymentResult = terminalService.confirmPurchase(orderId);
+                boolean paymentResult = getTerminalService().confirmPurchase(orderId);
                 logMessage("💰 支付服务返回结果: " + paymentResult);
 
                 // 支付后再次查询订单状态确认
                 Thread.sleep(800); // 等待状态更新
-                Order updatedOrder = terminalService.queryOrderStatus(orderId);
+                Order updatedOrder = getTerminalService().queryOrderStatus(orderId);
 
                 Platform.runLater(() -> {
                     if (paymentResult && updatedOrder != null && updatedOrder.getStatus() == OrderStatus.PAID) {
@@ -1430,7 +1434,7 @@ public class TerminalFXUI {
     private void showImmediatePaymentSuccess(String orderId) {
         cleanupOrderState(orderId);
         try {
-            Order order = terminalService.queryOrderStatus(orderId);
+            Order order = getTerminalService().queryOrderStatus(orderId);
             if (order != null && order.getStatus() == OrderStatus.PAID) {
                 Alert alert = new Alert(Alert.AlertType.INFORMATION);
                 alert.setTitle("购票成功");
@@ -1492,13 +1496,13 @@ public class TerminalFXUI {
         new Thread(() -> {
             try {
                 logMessage("💳 确认支付，订单号: " + orderId);
-                Order beforeOrder = terminalService.queryOrderStatus(orderId);
+                Order beforeOrder = getTerminalService().queryOrderStatus(orderId);
                 logMessage("🔍 支付前订单状态: " + (beforeOrder != null ? beforeOrder.getStatusDescription() : "null"));
 
-                boolean paymentResult = terminalService.confirmPurchase(orderId);
+                boolean paymentResult = getTerminalService().confirmPurchase(orderId);
                 logMessage("💰 支付服务返回: " + paymentResult);
 
-                Order afterOrder = terminalService.queryOrderStatus(orderId);
+                Order afterOrder = getTerminalService().queryOrderStatus(orderId);
                 logMessage("🔍 支付后订单状态: " + (afterOrder != null ? afterOrder.getStatusDescription() : "null"));
 
                 Platform.runLater(() -> {
@@ -1525,7 +1529,7 @@ public class TerminalFXUI {
 
     private void showSuccessDialog(String orderId) {
         try {
-            Order order = terminalService.queryOrderStatus(orderId);
+            Order order = getTerminalService().queryOrderStatus(orderId);
             if (order != null) {
                 Alert alert = new Alert(Alert.AlertType.INFORMATION);
                 alert.setTitle("购票成功");
@@ -1604,7 +1608,7 @@ public class TerminalFXUI {
 
         new Thread(() -> {
             try {
-                List<Order> allOrders = terminalService.getAllOrdersByTerminal(TerminalConfig.TERMINAL_ID);
+                List<Order> allOrders = getTerminalService().getAllOrdersByTerminal(TerminalConfig.TERMINAL_ID);
                 Platform.runLater(() -> {
                     if (allOrders.isEmpty()) {
                         logMessage("📭 未找到任何订单");
@@ -1856,7 +1860,7 @@ public class TerminalFXUI {
         new Thread(() -> {
             try {
                 // 首先检查订单状态是否仍然可以支付
-                Order currentOrder = terminalService.queryOrderStatus(orderId);
+                Order currentOrder = getTerminalService().queryOrderStatus(orderId);
                 if (currentOrder == null) {
                     Platform.runLater(() -> {
                         logMessage("❌ 订单不存在: " + orderId);
@@ -1894,7 +1898,7 @@ public class TerminalFXUI {
 
                 // 执行支付
                 logMessage("💳 调用支付服务...");
-                boolean paymentResult = terminalService.confirmPurchase(orderId);
+                boolean paymentResult = getTerminalService().confirmPurchase(orderId);
                 logMessage("💰 支付服务返回结果: " + paymentResult);
 
                 // 无论支付成功与否，都刷新订单列表
@@ -1942,7 +1946,7 @@ public class TerminalFXUI {
      */
     private void showPaymentSuccessDialog(String orderId) {
         try {
-            Order order = terminalService.queryOrderStatus(orderId);
+            Order order = getTerminalService().queryOrderStatus(orderId);
             if (order != null && order.getStatus() == OrderStatus.PAID) {
                 Alert alert = new Alert(Alert.AlertType.INFORMATION);
                 alert.setTitle("支付成功");
@@ -1994,7 +1998,7 @@ public class TerminalFXUI {
 
         new Thread(() -> {
             try {
-                Order order = terminalService.queryOrderStatus(orderId);
+                Order order = getTerminalService().queryOrderStatus(orderId);
                 Platform.runLater(() -> {
                     if (order == null) {
                         logMessage("❌ 订单不存在: " + orderId);
@@ -2045,7 +2049,7 @@ public class TerminalFXUI {
         cleanupOrderState(orderId);
         new Thread(() -> {
             try {
-                boolean result = terminalService.cancelOrder(orderId);
+                boolean result = getTerminalService().cancelOrder(orderId);
                 Platform.runLater(() -> {
                     if (result) {
                         logMessage("✅ 订单取消成功: " + orderId);
@@ -2070,7 +2074,7 @@ public class TerminalFXUI {
 
         new Thread(() -> {
             try {
-                List<Order> refundableOrders = terminalService.getRefundableOrders();
+                List<Order> refundableOrders = getTerminalService().getRefundableOrders();
                 Platform.runLater(() -> {
                     if (refundableOrders.isEmpty()) {
                         logMessage("⚠️ 没有找到可退票的订单");
@@ -2139,7 +2143,7 @@ public class TerminalFXUI {
                 return;
             }
 
-            RefundPolicy policy = terminalService.queryRefundPolicy(order.getOrderId());
+            RefundPolicy policy = getTerminalService().queryRefundPolicy(order.getOrderId());
 
             if (!policy.isAllowRefund()) {
                 showAlert(Alert.AlertType.WARNING, "提示", "该票种不支持退票");
@@ -2215,7 +2219,7 @@ public class TerminalFXUI {
 
         new Thread(() -> {
             try {
-                RefundResult result = terminalService.applyRefund(orderId, reason);
+                RefundResult result = getTerminalService().applyRefund(orderId, reason);
                 Platform.runLater(() -> {
                     if (result.isSuccess()) {
                         logMessage("✅ " + result.getMessage());
@@ -2250,8 +2254,8 @@ public class TerminalFXUI {
 
     private void showSystemStatus() {
         try {
-            TerminalStatus status = terminalService.getTerminalStatus();
-            boolean health = terminalService.checkSystemHealth();
+            TerminalStatus status = getTerminalService().getTerminalStatus();
+            boolean health = getTerminalService().checkSystemHealth();
 
             StringBuilder statusText = new StringBuilder();
             statusText.append("=== 系统状态 ===\n");
@@ -2264,7 +2268,7 @@ public class TerminalFXUI {
             statusText.append("系统健康: ").append(health ? "正常" : "异常").append("\n");
 
             try {
-                List<Order> refundableOrders = terminalService.getRefundableOrders();
+                List<Order> refundableOrders = getTerminalService().getRefundableOrders();
                 statusText.append("可退票订单: ").append(refundableOrders.size()).append(" 个");
             } catch (Exception e) {
                 statusText.append("可退票订单: 查询失败");
@@ -2293,7 +2297,7 @@ public class TerminalFXUI {
             logMessage("正在退出系统...");
 
             new Thread(() -> {
-                boolean success = terminalService.unregisterTerminal();
+                boolean success = getTerminalService().unregisterTerminal();
                 Platform.runLater(() -> {
                     if (success) {
                         logMessage("✅ 终端注销成功");
@@ -2362,7 +2366,12 @@ public class TerminalFXUI {
      */
     public void cleanup() {
         logMessage("正在清理资源...");
-        // 可以在这里添加其他清理逻辑
+        // 🔧 新增：清理所有订单定时器
+        for (Timeline timeline : orderTimelines.values()) {
+            timeline.stop();
+        }
+        orderTimelines.clear();
+        handledTimeoutOrders.clear();
         logMessage("资源清理完成");
     }
 
