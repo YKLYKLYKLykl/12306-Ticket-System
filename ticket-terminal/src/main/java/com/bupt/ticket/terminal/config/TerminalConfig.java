@@ -4,6 +4,8 @@ package com.bupt.ticket.terminal.config;
 import com.bupt.ticket.common.config.AppConfig;
 import com.bupt.ticket.common.config.NetworkConfig;
 
+import java.util.Random;
+
 /**
  * 购票终端系统专用配置类 - 修复静态初始化问题
  */
@@ -29,7 +31,7 @@ public class TerminalConfig {
     public static final String TERMINAL_ID;
 
     static {
-        TERMINAL_ID = generateTerminalId();
+        TERMINAL_ID = generateRandomTerminalId(TERMINAL_TYPE);
     }
 
     // ==================== 运行模式配置 ====================
@@ -98,15 +100,11 @@ public class TerminalConfig {
     }
 
     // ==================== 工具方法 ====================
-    private static String generateTerminalId() {
-        try {
-            String typePrefix = getTerminalTypePrefix(TERMINAL_TYPE);
-            long timestamp = System.currentTimeMillis() % 1000000;
-            return String.format("%s_%06d", typePrefix, timestamp);
-        } catch (Exception e) {
-            // 如果生成失败，返回一个安全的默认ID
-            return "TERMINAL_" + System.currentTimeMillis();
-        }
+    public static String generateRandomTerminalId(TerminalType type) {
+        String prefix = getTerminalTypePrefix(type);
+        Random random = new Random();
+        int randomNum = random.nextInt(900) + 100; // 100-999
+        return String.format("%s_%03d", prefix, randomNum);
     }
 
     private static String getTerminalTypePrefix(TerminalType type) {
@@ -133,5 +131,92 @@ public class TerminalConfig {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    // ==================== 动态配置方法 ====================
+
+    /**
+     * 动态终端配置 - 支持多终端运行
+     */
+    public static class DynamicConfig {
+        private static String customTerminalId = null;
+        private static TerminalType customTerminalType = null;
+
+        /**
+         * 设置自定义终端ID（用于多终端运行）
+         */
+        public static void setCustomTerminalId(String terminalId) {
+            customTerminalId = terminalId;
+            System.out.println("🔄 设置自定义终端ID: " + terminalId);
+        }
+
+        /**
+         * 设置自定义终端类型（用于多终端运行）
+         */
+        public static void setCustomTerminalType(TerminalType terminalType) {
+            customTerminalType = terminalType;
+            System.out.println("🔄 设置自定义终端类型: " + terminalType);
+        }
+
+        /**
+         * 获取动态终端ID
+         */
+        public static String getDynamicTerminalId() {
+            if (customTerminalId != null) {
+                return customTerminalId;
+            }
+
+            // 从系统属性获取
+            String fromProperty = System.getProperty("ticket.terminal.id");
+            if (fromProperty != null && !fromProperty.trim().isEmpty()) {
+                return fromProperty;
+            }
+
+            // 默认生成
+            return TERMINAL_ID;
+        }
+
+        /**
+         * 获取动态终端类型
+         */
+        public static TerminalType getDynamicTerminalType() {
+            if (customTerminalType != null) {
+                return customTerminalType;
+            }
+
+            // 从系统属性获取
+            String fromProperty = System.getProperty("ticket.terminal.type");
+            if (fromProperty != null) {
+                try {
+                    return TerminalType.valueOf(fromProperty.toUpperCase());
+                } catch (IllegalArgumentException e) {
+                    System.err.println("❌ 无效的终端类型: " + fromProperty + "，使用默认值");
+                }
+            }
+
+            return TERMINAL_TYPE;
+        }
+
+        /**
+         * 重置动态配置（用于测试）
+         */
+        public static void reset() {
+            customTerminalId = null;
+            customTerminalType = null;
+        }
+    }
+
+    /**
+     * 获取动态终端ID（多终端运行使用）
+     */
+    public static String getDynamicTerminalId() {
+        return DynamicConfig.getDynamicTerminalId();
+    }
+
+    /**
+     * 获取动态终端类型（多终端运行使用）
+     */
+    public static TerminalType getDynamicTerminalType() {
+        return DynamicConfig.getDynamicTerminalType();
     }
 }

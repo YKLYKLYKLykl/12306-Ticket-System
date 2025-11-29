@@ -359,18 +359,23 @@ public class TicketServiceSocketAdapter {
             System.out.println("💰 处理确认购票，数据类: " + (data != null ? data.getClass().getName() : "null"));
 
             String orderId = null;
-            if (data instanceof Map) {
-                @SuppressWarnings("unchecked")
-                Map<String, String> paymentData = (Map<String, String>) data;
-                orderId = paymentData.get("orderId");
-                System.out.println("💰 处理确认购票: " + orderId);
 
-                // 🔍 添加详细的调试信息
-                System.out.println("🔍 支付确认详情:");
-                System.out.println("  - 订单号: " + orderId);
-                System.out.println("  - 支付时间: " + paymentData.get("paymentTime"));
-                System.out.println("  - 支付方式: " + paymentData.get("paymentMethod"));
-                System.out.println("  - 终端ID: " + paymentData.get("terminalId"));
+            // 🔧 优化：使用JsonUtils安全解析
+            if (data instanceof Map) {
+                String jsonData = JsonUtils.toJson(data);
+                Map<String, String> paymentData = JsonUtils.safeFromJson(jsonData,
+                        new com.fasterxml.jackson.core.type.TypeReference<Map<String, String>>() {});
+
+                if (paymentData != null) {
+                    orderId = paymentData.get("orderId");
+                    System.out.println("💰 处理确认购票: " + orderId);
+
+                    System.out.println("🔍 支付确认详情:");
+                    System.out.println("  - 订单号: " + orderId);
+                    System.out.println("  - 支付时间: " + paymentData.get("paymentTime"));
+                    System.out.println("  - 支付方式: " + paymentData.get("paymentMethod"));
+                    System.out.println("  - 终端ID: " + paymentData.get("terminalId"));
+                }
             } else {
                 System.out.println("💰 处理确认购票，数据格式: " + data);
                 return createErrorResponse("支付数据格式错误", ErrorCode.SYSTEM_ERROR);
@@ -431,15 +436,59 @@ public class TicketServiceSocketAdapter {
             Object data = request.getData();
             System.out.println("❌ 处理取消订单，数据类: " + (data != null ? data.getClass().getName() : "null"));
 
+            String orderId = null;
+
+            // 🔧 修复：使用JsonUtils安全解析数据
             if (data instanceof Map) {
-                @SuppressWarnings("unchecked")
-                Map<String, String> cancelData = (Map<String, String>) data;
-                String orderId = cancelData.get("orderId");
-                System.out.println("❌ 处理取消订单: " + orderId);
+                // 安全方式1：使用JsonUtils转换
+                String jsonData = JsonUtils.toJson(data);
+                Map<String, String> cancelData = JsonUtils.safeFromJson(jsonData,
+                        new com.fasterxml.jackson.core.type.TypeReference<Map<String, String>>() {});
+
+                if (cancelData != null) {
+                    orderId = cancelData.get("orderId");
+                    System.out.println("❌ 处理取消订单: " + orderId);
+                }
+            } else if (data instanceof String) {
+                // 安全方式2：直接解析字符串
+                Map<String, String> cancelData = JsonUtils.safeFromJson((String) data,
+                        new com.fasterxml.jackson.core.type.TypeReference<Map<String, String>>() {});
+                if (cancelData != null) {
+                    orderId = cancelData.get("orderId");
+                }
             }
 
-            // Mock取消成功
-            return request.createResponse(true); // 🔧 返回boolean而不是字符串
+            if (orderId == null || orderId.trim().isEmpty()) {
+                System.err.println("❌ 取消订单失败：订单ID为空或无效");
+                return createErrorResponse("订单ID不能为空", ErrorCode.INVALID_PARAMETER);
+            }
+
+            // 🔧 修复关键：调用真实的TicketManager取消订单
+            System.out.println("🔍 开始调用TicketManager.cancelOrder...");
+            boolean cancelResult = ticketManager.cancelOrder(orderId);
+
+            if (cancelResult) {
+                System.out.println("✅ 取消订单成功 - 订单: " + orderId);
+
+                // 🔍 验证订单状态是否已更新
+                Order cancelledOrder = ticketManager.queryOrderStatus(orderId);
+                if (cancelledOrder != null) {
+                    System.out.println("🔍 取消后订单状态验证: " + cancelledOrder.getStatusDescription());
+                }
+            } else {
+                System.out.println("❌ 取消订单失败 - 订单: " + orderId);
+
+                // 🆕 添加详细错误诊断
+                Order failedOrder = ticketManager.queryOrderStatus(orderId);
+                if (failedOrder == null) {
+                    System.out.println("🔍 诊断: 订单在TicketManager中不存在");
+                } else {
+                    System.out.println("🔍 诊断: 订单存在但状态为 " + failedOrder.getStatus() +
+                            ", 是否可以取消: " + failedOrder.canBeCancelled());
+                }
+            }
+
+            return request.createResponse(cancelResult);
 
         } catch (Exception e) {
             System.err.println("❌ 取消订单处理失败: " + e.getMessage());
@@ -457,10 +506,15 @@ public class TicketServiceSocketAdapter {
             System.out.println("📝 处理订单状态查询，数据类: " + (data != null ? data.getClass().getName() : "null"));
 
             String orderId = "UNKNOWN";
+            // 🔧 优化：使用JsonUtils安全解析
             if (data instanceof Map) {
-                @SuppressWarnings("unchecked")
-                Map<String, String> queryData = (Map<String, String>) data;
-                orderId = queryData.get("orderId");
+                String jsonData = JsonUtils.toJson(data);
+                Map<String, String> queryData = JsonUtils.safeFromJson(jsonData,
+                        new com.fasterxml.jackson.core.type.TypeReference<Map<String, String>>() {});
+
+                if (queryData != null) {
+                    orderId = queryData.get("orderId");
+                }
             }
 
             System.out.println("📝 处理订单状态查询: " + orderId);

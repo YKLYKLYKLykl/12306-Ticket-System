@@ -100,8 +100,8 @@ public class TerminalFXUI {
         HBox.setHgrow(spacer, Priority.ALWAYS);
 
         Label terminalInfo = new Label(String.format("终端ID: %s | 类型: %s",
-                TerminalConfig.TERMINAL_ID,
-                TerminalConfig.TERMINAL_TYPE.getDescription()));
+                TerminalConfig.getDynamicTerminalId(),  // ✅ 使用动态配置
+                TerminalConfig.getDynamicTerminalType().getDescription()));  // ✅ 使用动态配置
 
         statusBar.getChildren().addAll(titleLabel, statusLabel, spacer, terminalInfo);
         rootLayout.setTop(statusBar);
@@ -203,7 +203,7 @@ public class TerminalFXUI {
         Label userName = new Label("终端用户");
         userName.setStyle("-fx-text-fill: white; -fx-font-size: 14px;");
 
-        Label terminalInfo = new Label("终端ID: " + TerminalConfig.TERMINAL_ID);
+        Label terminalInfo = new Label("终端ID: " + TerminalConfig.getDynamicTerminalId());
         terminalInfo.setStyle("-fx-text-fill: #e3f2fd; -fx-font-size: 12px;");
 
         userSection.getChildren().addAll(userName, terminalInfo);

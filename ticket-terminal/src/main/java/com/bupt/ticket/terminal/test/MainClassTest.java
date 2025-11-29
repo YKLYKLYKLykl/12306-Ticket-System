@@ -1,6 +1,6 @@
 package com.bupt.ticket.terminal.test;
 
-import com.bupt.ticket.terminal.TicketTerminalSystem;
+import com.bupt.ticket.terminal.TicketTerminal;
 
 public class MainClassTest {
     public static void main(String[] args) {
@@ -17,7 +17,7 @@ public class MainClassTest {
 
         try {
             // 直接调用TicketTerminal的main方法
-            TicketTerminalSystem.main(args);
+            TicketTerminal.main(args);
 
             System.out.println();
             System.out.println("✅ 主类执行完成（如果没有异常退出）");
