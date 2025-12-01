@@ -61,8 +61,10 @@ public class TicketCoreUI extends Application {
     // 图表组件
     private PieChart orderStatusChart;
 
-    // 统计卡片
-    private VBox statsContainer;
+    // 统计标签
+    private Label trainStatValue;
+    private Label orderStatValue;
+    private Label ticketStatValue;
 
     // 控制组件
     private Button refreshBtn;
@@ -144,7 +146,7 @@ public class TicketCoreUI extends Application {
         root.setBottom(createFooter());
 
         // 创建场景
-        Scene scene = new Scene(root, 1400, 900);
+        Scene scene = new Scene(root, 1400, 800);
         scene.getStylesheets().add(Objects.requireNonNull(getClass().getResource("/styles/core-ui.css")).toExternalForm());
 
         // 配置主窗口
@@ -232,20 +234,43 @@ public class TicketCoreUI extends Application {
         dashboard.setPadding(new Insets(20));
         dashboard.setStyle("-fx-background-color: #ecf0f1;");
 
-        // 第一行：统计卡片
-        HBox statsRow = createStatsCards();
+        // 🔧 修改：第一行 - 统计卡片和饼图并排
+        HBox topRow = createTopRow();
 
-        // 第二行：图表区域
-        HBox chartsRow = createChartsArea();
-
-        // 第三行：数据表格区域
+        // 第二行：数据表格区域
         HBox tablesRow = createTablesArea();
 
-        // 第四行：日志区域
+        // 第三行：日志区域
         VBox logsArea = createLogsArea();
 
-        dashboard.getChildren().addAll(statsRow, chartsRow, tablesRow, logsArea);
+        dashboard.getChildren().addAll(topRow, tablesRow, logsArea);
+//        dashboard.getChildren().addAll(topRow, tablesRow);
         return dashboard;
+    }
+
+    /**
+     * 创建顶部行：统计卡片 + 订单状态分布图
+     */
+    private HBox createTopRow() {
+        HBox topRow = new HBox(20);
+        topRow.setAlignment(Pos.CENTER_LEFT); // 🔧 改为靠左对齐
+        topRow.setPrefHeight(220); // 🔧 限制整个行的高度
+        topRow.setMaxHeight(220);
+
+        // 左侧：统计卡片容器
+        HBox statsContainer = createStatsCards();
+//        statsContainer.setPrefHeight(180); // 🔧 限制统计卡片高度
+        statsContainer.setAlignment(Pos.CENTER);
+
+        // 右侧：订单状态分布图
+        VBox chartContainer = createChartContainer("订单状态分布", createOrderStatusChart());
+        chartContainer.setPrefSize(600, 180); // 🔧 同时限制宽度和高度
+        // 设置弹性布局
+        HBox.setHgrow(statsContainer, Priority.ALWAYS);
+        HBox.setHgrow(chartContainer, Priority.ALWAYS);
+
+        topRow.getChildren().addAll(statsContainer, chartContainer);
+        return topRow;
     }
 
     /**
@@ -253,13 +278,13 @@ public class TicketCoreUI extends Application {
      */
     private HBox createStatsCards() {
         HBox statsRow = new HBox(15);
-        statsRow.setAlignment(Pos.CENTER);
+        statsRow.setAlignment(Pos.CENTER_LEFT);
 
         // 车次统计卡片
         VBox trainStats = createStatCard("📊 车次统计", "0", "个车次在线", "#3498db");
 
         // 订单统计卡片
-        VBox orderStats = createStatCard("📦 订单统计", "0", "个订单处理中", "#2ecc71");
+        VBox orderStats = createStatCard("📦 订单统计", "0", "个订单", "#2ecc71");
 
         // 票务统计卡片
         VBox ticketStats = createStatCard("🎫 票务统计", "0", "张票已售出", "#e67e22");
@@ -271,7 +296,7 @@ public class TicketCoreUI extends Application {
     /**
      * 创建单个统计卡片
      */
-    private VBox createStatCard(String title, String value, String description, String color) {
+    private VBox createStatCard(String title, String initialValue, String description, String color) {
         VBox card = new VBox(10);
         card.setPadding(new Insets(20));
         card.setAlignment(Pos.CENTER);
@@ -284,9 +309,22 @@ public class TicketCoreUI extends Application {
         Label titleLabel = new Label(title);
         titleLabel.setStyle("-fx-font-size: 14px; -fx-font-weight: bold;");
 
-        Label valueLabel = new Label(value);
+        // 🔧 修改：根据标题设置对应的成员变量
+        Label valueLabel = new Label(initialValue);
         valueLabel.setStyle(String.format("-fx-font-size: 28px; -fx-font-weight: bold; -fx-text-fill: %s;", color));
-        valueLabel.setId("stat-" + title.replace(" ", "-"));
+
+        // 根据标题设置对应的成员变量
+        switch (title) {
+            case "📊 车次统计":
+                trainStatValue = valueLabel;
+                break;
+            case "📦 订单统计":
+                orderStatValue = valueLabel;
+                break;
+            case "🎫 票务统计":
+                ticketStatValue = valueLabel;
+                break;
+        }
 
         Label descLabel = new Label(description);
         descLabel.setStyle("-fx-font-size: 12px; -fx-text-fill: #7f8c8d;");
@@ -295,24 +333,6 @@ public class TicketCoreUI extends Application {
         return card;
     }
 
-    /**
-     * 创建图表区域
-     */
-    private HBox createChartsArea() {
-        HBox chartsRow = new HBox(15);
-        chartsRow.setAlignment(Pos.CENTER);
-
-        // 订单状态饼图
-        VBox pieChartContainer = createChartContainer("订单状态分布", createOrderStatusChart());
-        pieChartContainer.setPrefWidth(400);
-
-        // 只保留饼图，占满整个宽度
-        pieChartContainer.setPrefWidth(1000);
-        HBox.setHgrow(pieChartContainer, Priority.ALWAYS);
-        chartsRow.getChildren().addAll(pieChartContainer);
-
-        return chartsRow;
-    }
 
     /**
      * 创建图表容器
@@ -593,7 +613,7 @@ public class TicketCoreUI extends Application {
      */
     private void setupEventHandlers() {
         // 刷新按钮事件
-        refreshBtn.setOnAction(e -> refreshData());
+        refreshBtn.setOnAction(e -> refreshData(false));
 
         // 系统控制按钮事件
         startSystemBtn.setOnAction(e -> startSystem());
@@ -606,13 +626,21 @@ public class TicketCoreUI extends Application {
     }
 
     /**
-     * 刷新数据
+     * 刷新数据（支持区分手动/自动刷新）
+     * @param isAutoRefresh 是否为自动刷新
      */
-    private void refreshData() {
+    private void refreshData(boolean isAutoRefresh) {
         Platform.runLater(() -> {
             showRefreshProgress(true);
             loadAllData();
-            addLog("手动刷新数据完成");
+
+            // 🔧 修改：根据刷新类型显示不同信息
+            if (isAutoRefresh) {
+                addLog("🔄 自动刷新数据完成");
+            } else {
+                addLog("🔄 手动刷新数据完成");
+            }
+
             showRefreshProgress(false);
         });
     }
@@ -652,13 +680,7 @@ public class TicketCoreUI extends Application {
         }
 
         // 过滤车次表格
-        FilteredList<Train> filteredTrains = new FilteredList<>(trainData);
-        filteredTrains.setPredicate(train ->
-                train.getTrainId().toLowerCase().contains(filterText.toLowerCase()) ||
-                        (train.getTrainName() != null && train.getTrainName().toLowerCase().contains(filterText.toLowerCase())) ||
-                        (train.getFromStation() != null && train.getFromStation().toLowerCase().contains(filterText.toLowerCase())) ||
-                        (train.getToStation() != null && train.getToStation().toLowerCase().contains(filterText.toLowerCase()))
-        );
+        FilteredList<Train> filteredTrains = getTrains(filterText);
 
         // 过滤订单表格
         FilteredList<Order> filteredOrders = new FilteredList<>(orderData);
@@ -671,6 +693,17 @@ public class TicketCoreUI extends Application {
 
         trainTable.setItems(new SortedList<>(filteredTrains));
         orderTable.setItems(new SortedList<>(filteredOrders));
+    }
+
+    private FilteredList<Train> getTrains(String filterText) {
+        FilteredList<Train> filteredTrains = new FilteredList<>(trainData);
+        filteredTrains.setPredicate(train ->
+                train.getTrainId().toLowerCase().contains(filterText.toLowerCase()) ||
+                        (train.getTrainName() != null && train.getTrainName().toLowerCase().contains(filterText.toLowerCase())) ||
+                        (train.getFromStation() != null && train.getFromStation().toLowerCase().contains(filterText.toLowerCase())) ||
+                        (train.getToStation() != null && train.getToStation().toLowerCase().contains(filterText.toLowerCase()))
+        );
+        return filteredTrains;
     }
 
     // ==================== 数据加载和更新方法 ====================
@@ -776,9 +809,15 @@ public class TicketCoreUI extends Application {
      */
     private void updateTrainStats(int trainCount) {
         Platform.runLater(() -> {
-            Label statLabel = (Label) root.lookup("#stat-车次统计");
-            if (statLabel != null) {
-                statLabel.setText(String.valueOf(trainCount));
+            // 🔧 修改：直接使用成员变量，而不是查找
+            if (trainStatValue != null) {
+                trainStatValue.setText(String.valueOf(trainCount));
+            } else {
+                // 备用方案：仍然尝试查找
+                Label statLabel = (Label) root.lookup("#stat-车次统计");
+                if (statLabel != null) {
+                    statLabel.setText(String.valueOf(trainCount));
+                }
             }
         });
     }
@@ -788,19 +827,18 @@ public class TicketCoreUI extends Application {
      */
     private void updateOrderStats(int orderCount) {
         Platform.runLater(() -> {
-            Label statLabel = (Label) root.lookup("#stat-订单统计");
-            if (statLabel != null) {
-                statLabel.setText(String.valueOf(orderCount));
+            // 更新订单总数
+            if (orderStatValue != null) {
+                orderStatValue.setText(String.valueOf(orderCount));
             }
 
-            // 更新活跃订单数（待支付状态）
+            // 更新票务统计（活跃订单数）
             long activeOrders = orderData.stream()
-                    .filter(order -> order.getStatus() == OrderStatus.PENDING_PAYMENT)
+                    .filter(order -> order.getStatus() == OrderStatus.PAID)
                     .count();
 
-            Label ticketStatLabel = (Label) root.lookup("#stat-票务统计");
-            if (ticketStatLabel != null) {
-                ticketStatLabel.setText(String.valueOf(activeOrders));
+            if (ticketStatValue != null) {
+                ticketStatValue.setText(String.valueOf(activeOrders));
             }
         });
     }
@@ -999,7 +1037,7 @@ public class TicketCoreUI extends Application {
         autoRefreshTimeline = new Timeline(
                 new javafx.animation.KeyFrame(
                         Duration.seconds(AppConfig.Business.UI_REFRESH_INTERVAL),
-                        e -> refreshData()
+                        e -> refreshData(true)
                 )
         );
         autoRefreshTimeline.setCycleCount(javafx.animation.Animation.INDEFINITE);
