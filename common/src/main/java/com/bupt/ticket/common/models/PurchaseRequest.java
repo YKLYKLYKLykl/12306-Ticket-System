@@ -1,19 +1,14 @@
 package com.bupt.ticket.common.models;
 
 import com.bupt.ticket.common.config.AppConfig;
-
 import java.io.Serializable;
-import java.util.List;
-
-// 在 PurchaseRequest.java 中添加以下方法
-
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
-
+import java.util.List;
 
 /**
- * 购票请求模型 - 对应PDF中的购票参数要求
+ * 购票请求模型 - 包含选座信息
  */
 public class PurchaseRequest implements Serializable {
     private static final long serialVersionUID = 1L;
@@ -22,9 +17,12 @@ public class PurchaseRequest implements Serializable {
     private String trainId;              // 车次号
     private String travelDate;           // 乘车日期
     private String seatType;             // 席位类型
-    private int passengerCount;          // 购票人数(1-5)
+    private int passengerCount;          // 购票人数
     private List<String> passengerNames; // 乘客名单
     private String contactInfo;          // 联系方式
+
+    // 【新增】座位偏好标签 (A/B/C/D/F)
+    private String seatLabel;
 
     public PurchaseRequest() {}
 
@@ -35,7 +33,10 @@ public class PurchaseRequest implements Serializable {
         this.passengerCount = passengerCount;
     }
 
-    // Getter和Setter方法
+    // Getter和Setter
+    public String getSeatLabel() { return seatLabel; }
+    public void setSeatLabel(String seatLabel) { this.seatLabel = seatLabel; }
+
     public String getTerminalId() { return terminalId; }
     public void setTerminalId(String terminalId) { this.terminalId = terminalId; }
 
@@ -61,7 +62,6 @@ public class PurchaseRequest implements Serializable {
     public String getContactInfo() { return contactInfo; }
     public void setContactInfo(String contactInfo) { this.contactInfo = contactInfo; }
 
-    // 在验证方法中添加日期验证
     public boolean isValid() {
         return terminalId != null && !terminalId.trim().isEmpty() &&
                 trainId != null && !trainId.trim().isEmpty() &&
@@ -72,65 +72,29 @@ public class PurchaseRequest implements Serializable {
                 passengerCount <= AppConfig.Business.MAX_PASSENGERS;
     }
 
-
     public String getValidationError() {
-        if (terminalId == null || terminalId.trim().isEmpty()) {
-            return "终端ID不能为空";
-        }
-        if (trainId == null || trainId.trim().isEmpty()) {
-            return "车次号不能为空";
-        }
-        if (travelDate == null || travelDate.trim().isEmpty()) {
-            return "乘车日期不能为空";
-        }
-        if (!isValidTravelDate()) {
-            return "乘车日期格式错误或已过期，请使用YYYY-MM-DD格式";
-        }
-        if (seatType == null || seatType.trim().isEmpty()) {
-            return "席位类型不能为空";
-        }
-        if (passengerCount < AppConfig.Business.MIN_PASSENGERS) {
-            return "购票人数不能少于" + AppConfig.Business.MIN_PASSENGERS + "人";
-        }
-        if (passengerCount > AppConfig.Business.MAX_PASSENGERS) {
-            return "购票人数不能超过" + AppConfig.Business.MAX_PASSENGERS + "人";
-        }
+        if (terminalId == null || terminalId.trim().isEmpty()) return "终端ID不能为空";
+        if (trainId == null || trainId.trim().isEmpty()) return "车次号不能为空";
+        if (travelDate == null || travelDate.trim().isEmpty()) return "乘车日期不能为空";
+        if (!isValidTravelDate()) return "乘车日期格式错误或已过期";
+        if (seatType == null || seatType.trim().isEmpty()) return "席位类型不能为空";
+        if (passengerCount < AppConfig.Business.MIN_PASSENGERS) return "购票人数不能少于" + AppConfig.Business.MIN_PASSENGERS + "人";
+        if (passengerCount > AppConfig.Business.MAX_PASSENGERS) return "购票人数不能超过" + AppConfig.Business.MAX_PASSENGERS + "人";
         return null;
     }
 
-
-    /**
-     * 验证乘车日期是否有效
-     */
     public boolean isValidTravelDate() {
-        if (travelDate == null || travelDate.trim().isEmpty()) {
-            return false;
-        }
-
+        if (travelDate == null || travelDate.trim().isEmpty()) return false;
         try {
             DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd");
             LocalDate date = LocalDate.parse(travelDate.trim(), formatter);
             LocalDate today = LocalDate.now();
-
-            // 🔧 修复：放宽日期验证，允许今天及以后的日期
-            boolean isValid = !date.isBefore(today);
-
-            if (!isValid) {
-                System.out.println("❌ 乘车日期已过期: " + travelDate + " (今天: " + today + ")");
-            } else {
-                System.out.println("✅ 乘车日期有效: " + travelDate);
-            }
-
-            return isValid;
+            return !date.isBefore(today);
         } catch (DateTimeParseException e) {
-            System.out.println("❌ 乘车日期格式错误: " + travelDate + " 错误: " + e.getMessage());
             return false;
         }
     }
 
-    /**
-     * 获取格式化的乘车日期
-     */
     public String getFormattedTravelDate() {
         if (isValidTravelDate()) {
             try {
@@ -144,11 +108,9 @@ public class PurchaseRequest implements Serializable {
         return travelDate;
     }
 
-
-
     @Override
     public String toString() {
-        return String.format("PurchaseRequest{terminal='%s', train='%s', seatType='%s', passengers=%d}",
-                terminalId, trainId, seatType, passengerCount);
+        return String.format("PurchaseRequest{terminal='%s', train='%s', seatType='%s', seatLabel='%s', passengers=%d}",
+                terminalId, trainId, seatType, seatLabel, passengerCount);
     }
 }

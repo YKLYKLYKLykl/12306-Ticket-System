@@ -1,14 +1,12 @@
 package com.bupt.ticket.common.models;
 
 import com.bupt.ticket.common.constants.OrderStatus;
-
 import java.io.Serializable;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.List;
 
 /**
- * 订单信息模型 - 对应PDF中的订单状态管理要求
+ * 订单信息模型 - 包含具体座位信息
  */
 public class Order implements Serializable {
     private static final long serialVersionUID = 1L;
@@ -22,6 +20,9 @@ public class Order implements Serializable {
     private LocalDateTime payTime;       // 支付时间
     private double totalAmount;          // 订单总金额
     private String paymentId;            // 支付ID
+
+    // 【新增】具体的座位号信息，例如 "05车12A, 05车12B"
+    private String seatLocation;
 
     public Order() {
         this.createTime = LocalDateTime.now();
@@ -37,6 +38,9 @@ public class Order implements Serializable {
     }
 
     // Getter和Setter方法
+    public String getSeatLocation() { return seatLocation; }
+    public void setSeatLocation(String seatLocation) { this.seatLocation = seatLocation; }
+
     public String getOrderId() { return orderId; }
     public void setOrderId(String orderId) { this.orderId = orderId; }
 
@@ -67,11 +71,9 @@ public class Order implements Serializable {
     public String getPaymentId() { return paymentId; }
     public void setPaymentId(String paymentId) { this.paymentId = paymentId; }
 
-    // 业务方法
     private void calculateTotalAmount() {
         if (request != null) {
-            // 简化的金额计算，实际应根据席位类型和票价计算
-            this.totalAmount = request.getPassengerCount() * 100.0;
+            this.totalAmount = request.getPassengerCount() * 100.0; // 简化计算
         }
     }
 
@@ -83,11 +85,6 @@ public class Order implements Serializable {
         return status == OrderStatus.PENDING_PAYMENT || status == OrderStatus.REQUESTING;
     }
 
-    // ==================== 新增支付超时处理逻辑 ====================
-
-    /**
-     * 获取剩余支付时间（秒）
-     */
     public long getRemainingPaymentSeconds() {
         if (lockTimeout == null || status != OrderStatus.PENDING_PAYMENT) {
             return 0;
@@ -96,10 +93,6 @@ public class Order implements Serializable {
         return Math.max(0, duration.getSeconds());
     }
 
-    /**
-     * 自动处理超时
-     * @return 是否发生了超时处理
-     */
     public boolean processTimeout() {
         if (isLockExpired() && status == OrderStatus.PENDING_PAYMENT) {
             this.status = OrderStatus.TIMEOUT;
@@ -108,16 +101,8 @@ public class Order implements Serializable {
         return false;
     }
 
-    /**
-     * 检查订单是否可以退票
-     */
-    public boolean canBeRefunded() {
-        return status == OrderStatus.PAID;
-    }
+    public boolean canBeRefunded() { return status == OrderStatus.PAID; }
 
-    /**
-     * 检查订单是否已完成（不可再操作）
-     */
     public boolean isFinal() {
         return status == OrderStatus.REFUNDED ||
                 status == OrderStatus.REFUND_REJECTED ||
@@ -125,9 +110,6 @@ public class Order implements Serializable {
                 status == OrderStatus.CANCELLED;
     }
 
-    /**
-     * 获取订单状态描述
-     */
     public String getStatusDescription() {
         switch (status) {
             case READY: return "就绪状态";
@@ -143,20 +125,23 @@ public class Order implements Serializable {
         }
     }
 
-    /**
-     * 获取格式化后的超时时间
-     */
     public String getFormattedTimeout() {
         return lockTimeout != null ?
-                lockTimeout.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")) :
-                "未设置";
+                lockTimeout.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")) : "未设置";
+    }
+
+    /**
+     * 获取格式化后的座位显示
+     */
+    public String getFormattedSeatInfo() {
+        return seatLocation != null && !seatLocation.isEmpty() ? seatLocation : "正在分配座位...";
     }
 
     @Override
     public String toString() {
-        return String.format("Order{id='%s', status=%s, train='%s', passengers=%d}",
+        return String.format("Order{id='%s', status=%s, train='%s', seat='%s'}",
                 orderId, status,
                 request != null ? request.getTrainId() : "null",
-                request != null ? request.getPassengerCount() : 0);
+                seatLocation);
     }
 }
