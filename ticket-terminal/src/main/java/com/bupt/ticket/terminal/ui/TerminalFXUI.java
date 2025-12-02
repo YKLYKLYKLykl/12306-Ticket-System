@@ -626,13 +626,19 @@ public class TerminalFXUI {
         TableColumn<Order, String> trainCol = new TableColumn<>("车次");
         trainCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().getRequest().getTrainId()));
 
-        // 【新增】座位号列
+        // 座位号列
         TableColumn<Order, String> seatCol = new TableColumn<>("座位号");
         seatCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().getFormattedSeatInfo()));
         seatCol.setPrefWidth(150);
 
+        // 【关键修改】状态列 - 显示中文
         TableColumn<Order, String> statusCol = new TableColumn<>("状态");
-        statusCol.setCellValueFactory(new PropertyValueFactory<>("status"));
+        statusCol.setCellValueFactory(cellData -> {
+            Order order = cellData.getValue();
+            // 获取订单状态的中文描述
+            String statusDesc = order.getStatus().getDescription();
+            return new SimpleStringProperty(statusDesc);
+        });
 
         TableColumn<Order, Void> actionCol = new TableColumn<>("操作");
         actionCol.setCellFactory(col -> new TableCell<Order, Void>() {
@@ -670,7 +676,6 @@ public class TerminalFXUI {
 
         table.getColumns().addAll(idCol, trainCol, seatCol, statusCol, actionCol);
 
-        // 修复之前的 setAction 拼写错误，使用标准创建方式
         Button backBtn = new Button("返回");
         backBtn.setOnAction(e -> centerContent.getChildren().setAll(createWelcomePanel()));
 
@@ -682,12 +687,15 @@ public class TerminalFXUI {
         Alert alert = new Alert(Alert.AlertType.INFORMATION);
         alert.setTitle("订单详情");
         alert.setHeaderText("订单 " + order.getOrderId());
+
+        // 【关键修改】使用中文状态描述
         String content = String.format("车次: %s\n座位: %s\n人数: %d\n金额: %.2f\n状态: %s",
                 order.getRequest().getTrainId(),
-                order.getFormattedSeatInfo(), // 显示座位
+                order.getFormattedSeatInfo(),
                 order.getRequest().getPassengerCount(),
                 order.getTotalAmount(),
-                order.getStatus());
+                order.getStatus().getDescription());  // 使用中文描述
+
         alert.setContentText(content);
         alert.showAndWait();
     }

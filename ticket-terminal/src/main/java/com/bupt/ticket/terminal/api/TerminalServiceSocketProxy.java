@@ -12,6 +12,9 @@ import com.bupt.ticket.terminal.config.TerminalConfig;
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * 终端服务Socket代理 - 完整的代理模式实现
@@ -61,16 +64,43 @@ public class TerminalServiceSocketProxy implements TerminalService {
     private void startHeartbeatThread() {
         running = true;
         heartbeatThread = new Thread(() -> {
-            System.out.println("💓 心跳线程启动");
+            System.out.println("💓 智能心跳线程启动（长连接优化版）");
+            int consecutiveFailures = 0;
+            int heartbeatInterval = 10000; // 初始10秒（长连接可更频繁）
+
             while (running) {
                 try {
-                    Thread.sleep(25000); // 25秒一次心跳
-                    if (terminalRegistered) {
+                    Thread.sleep(heartbeatInterval);
+
+                    if (terminalRegistered && running) {
+                        long startTime = System.currentTimeMillis();
                         boolean success = sendHeartbeat();
-                        if (!success) {
-                            System.err.println("💓 心跳失败，尝试重新连接...");
-                            if (reconnect()) {
-                                System.out.println("✅ 重新连接成功");
+                        long duration = System.currentTimeMillis() - startTime;
+
+                        if (success) {
+                            consecutiveFailures = 0;
+
+                            // 动态调整心跳间隔
+                            if (duration < 1000) {
+                                heartbeatInterval = 15000; // 响应快，延长到15秒
+                            } else {
+                                heartbeatInterval = 10000; // 正常保持10秒
+                            }
+
+                        } else {
+                            consecutiveFailures++;
+                            System.err.println("💓 心跳失败 (连续第" + consecutiveFailures + "次)");
+
+                            if (consecutiveFailures >= 2) {
+                                // 快速重连（长连接需要更敏感）
+                                System.err.println("🔗 心跳连续失败，尝试快速重连...");
+                                if (quickReconnect()) {
+                                    System.out.println("✅ 快速重连成功");
+                                    consecutiveFailures = 0;
+                                    heartbeatInterval = 10000;
+                                } else {
+                                    heartbeatInterval = 5000; // 重连失败，缩短心跳间隔
+                                }
                             }
                         }
                     }
@@ -82,9 +112,27 @@ public class TerminalServiceSocketProxy implements TerminalService {
             }
             System.out.println("💓 心跳线程停止");
         });
+
         heartbeatThread.setDaemon(true);
+        heartbeatThread.setName("Smart-Heartbeat-Thread");
         heartbeatThread.start();
     }
+
+
+    // 添加快速重连方法
+    private boolean quickReconnect() {
+        try {
+            // 1. 标记连接无效
+            terminalRegistered = false;
+
+            // 2. 尝试重新注册（socketAdapter会自动重连）
+            return registerTerminal();
+        } catch (Exception e) {
+            System.err.println("❌ 快速重连失败: " + e.getMessage());
+            return false;
+        }
+    }
+
 
     private boolean reconnect() {
         try {
@@ -171,13 +219,15 @@ public class TerminalServiceSocketProxy implements TerminalService {
                     "ticket-core"
             );
 
+            // 设置较短的超时时间给心跳（长连接应该更快）
             socketAdapter.sendRequest(request);
             terminalStatus.updateHeartbeat();
             return true;
+
         } catch (Exception e) {
             terminalStatus.setOnline(false);
             terminalRegistered = false;
-            System.err.println("⚠️ 心跳发送失败: " + e.getMessage());
+            System.err.println("💓 心跳发送失败: " + e.getMessage());
             return false;
         }
     }
@@ -638,6 +688,8 @@ public class TerminalServiceSocketProxy implements TerminalService {
             return false;
         }
     }
+
+
 
     // ==================== 系统状态方法 ====================
 

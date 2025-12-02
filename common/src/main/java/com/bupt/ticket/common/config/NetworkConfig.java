@@ -55,4 +55,36 @@ public class NetworkConfig {
         public static final int MOCK_RESPONSE_DELAY_MS = 1000; // Mock响应延迟
         public static final double MOCK_SUCCESS_RATE = 0.8;    // Mock成功率
     }
+
+        // 长连接配置
+        public static class LongConnection {
+            // 是否启用长连接（默认启用）
+            public static boolean isEnabled() {
+                return !"false".equalsIgnoreCase(
+                        System.getProperty("ticket.long.connection.enabled", "true")
+                );
+            }
+
+            // 心跳间隔（秒）
+            public static int getHeartbeatInterval() {
+                try {
+                    return Integer.parseInt(
+                            System.getProperty("ticket.long.connection.heartbeat", "10")
+                    );
+                } catch (NumberFormatException e) {
+                    return 10;
+                }
+            }
+
+            // 连接空闲超时（秒）
+            public static int getIdleTimeout() {
+                try {
+                    return Integer.parseInt(
+                            System.getProperty("ticket.long.connection.idle.timeout", "30")
+                    );
+                } catch (NumberFormatException e) {
+                    return 30;
+                }
+            }
+        }
 }
