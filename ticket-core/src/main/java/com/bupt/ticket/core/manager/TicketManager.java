@@ -479,4 +479,175 @@ public class TicketManager {
         public List<String> getLockedSeatIds() { return lockedSeatIds; }
         public void setLockedSeatIds(List<String> ids) { this.lockedSeatIds = ids; }
     }
+
+    // ==================== 【新增】并发测试专用逻辑 ====================
+
+    // 1. 演示超售 (无锁 + 延迟)
+    public LockResult processLockRequestUnsafe(PurchaseRequest request) {
+        if (!isRunning) return LockResult.failure("系统未就绪", ErrorCode.SYSTEM_ERROR.name());
+
+        String trainId = request.getTrainId();
+        String seatType = request.getSeatType();
+        int passengerCount = request.getPassengerCount();
+        String preferSeatLabel = request.getSeatLabel();
+
+        System.out.println("🚨 [超售演示] 线程 " + Thread.currentThread().getName() + " 开始处理，终端=" + request.getTerminalId());
+
+        // ⚠️ 关键：故意不加 synchronized 锁！
+        try {
+            Train train = trainInventory.get(trainId);
+            if (train == null) return LockResult.failure("车次不存在", ErrorCode.INVALID_TRAIN_ID.name());
+
+            Map<String, Integer> inventory = train.getSeatInventory();
+            if (!inventory.containsKey(seatType)) return LockResult.failure("席位类型错误", ErrorCode.INVALID_SEAT_TYPE.name());
+
+            // 步骤1：读取库存（非原子操作）
+            int availableSeats = inventory.get(seatType);
+            if (availableSeats < passengerCount) {
+                return LockResult.failure("余票不足", ErrorCode.TICKET_NOT_AVAILABLE.name());
+            }
+
+            // 关键延迟：放大竞争窗口
+            Thread.sleep(2000);
+
+            // --- 智能选座算法（与正常逻辑保持一致）---
+            List<String> assignedSeats = allocateSmartSeats(train, seatType, passengerCount, preferSeatLabel);
+
+            if (assignedSeats.size() < passengerCount) {
+                return LockResult.failure("无法分配连续座位，建议分开下单", ErrorCode.SYSTEM_ERROR.name());
+            }
+
+            // --- 执行锁票（与正常逻辑保持一致）---
+            return executeLockTicketUnsafe(train, seatType, passengerCount, request, assignedSeats);
+
+        } catch (Exception e) {
+            e.printStackTrace();
+            return LockResult.failure("系统异常: " + e.getMessage(), ErrorCode.SYSTEM_ERROR.name());
+        }
+    }
+
+    /**
+     * 不安全锁票执行
+     */
+    private LockResult executeLockTicketUnsafe(Train train, String seatType, int count, PurchaseRequest request, List<String> allocatedSeats) {
+        String trainId = train.getTrainId();
+
+        Map<String, Integer> inventory = train.getSeatInventory();
+        // 重新读取当前库存（此时可能已被其他线程修改！）
+        int currentStock = inventory.get(seatType);
+        // 基于"当前"库存扣减（可能产生负数！）
+        inventory.put(seatType, currentStock - count);
+
+        // 1. 占用座位（真实占用）
+        occupiedSeats.get(trainId).addAll(allocatedSeats);
+
+        // 2. 格式化座位展示
+        StringBuilder locBuilder = new StringBuilder();
+        for (String seat : allocatedSeats) {
+            String[] parts = seat.split("-");
+            if (locBuilder.length() > 0) locBuilder.append(", ");
+            locBuilder.append(Integer.parseInt(parts[0])).append("车")
+                    .append(Integer.parseInt(parts[1])).append(parts[2])
+                    .append("号");
+        }
+
+        // 3. 生成订单（添加演示标记）
+        String orderId = "DEMO-OVS-" + System.currentTimeMillis() + "-" +
+                Thread.currentThread().getName().hashCode() % 1000;
+
+        Order order = new Order(orderId, request.getTerminalId(), request);
+        order.setStatus(OrderStatus.PENDING_PAYMENT);
+        order.setLockTimeout(TimeUtils.getFutureTime(AppConfig.Business.LOCK_TIMEOUT_SECONDS));
+        order.setSeatLocation(locBuilder.toString());
+
+        orders.put(orderId, order);
+        notifyOrderCreated(order);
+
+        // 4. 创建锁票记录
+        TicketLock ticketLock = new TicketLock(orderId, trainId, seatType, count, order.getLockTimeout());
+        ticketLock.setLockedSeatIds(allocatedSeats);
+        ticketLocks.put(orderId, ticketLock);
+
+        currentActiveLocks.incrementAndGet();
+
+        System.out.println("🔓 [超售演示] 智能锁票成功: " + orderId +
+                " -> " + order.getSeatLocation() +
+                " 库存状态=" + train.getSeatInventory().get(seatType));
+
+        return LockResult.success(orderId,
+                "超售演示：锁票成功（库存可能为负）",
+                AppConfig.Business.LOCK_TIMEOUT_SECONDS);
+    }
+
+    // 2. 演示座位冲突 (Check-Then-Act 非原子性)
+    // 需要一个临时的非线程安全 Map 来演示
+    private final Map<String, String> unsafeSeatMap = new HashMap<>();
+
+    public LockResult processLockRequestConflict(PurchaseRequest request) {
+        String trainId = request.getTrainId();
+        String targetSeat = "05车-01A"; // 所有人抢同一个座位
+
+        try {
+            // 1. Check: 检查座位是否为空
+            if (!unsafeSeatMap.containsKey(targetSeat)) {
+                System.out.println("⚡ [冲突模式] 线程 " + Thread.currentThread().getName() + " 发现座位 " + targetSeat + " 空闲");
+
+                // ⚠️ 关键点：在检查和行动之间睡觉，让别的线程也进来
+                Thread.sleep(100);
+
+                // 2. Act: 占用座位
+                unsafeSeatMap.put(targetSeat, request.getTerminalId());
+
+                // 生成订单
+                String orderId = generateOrderId();
+                Order order = new Order(orderId, request.getTerminalId(), request);
+                order.setStatus(OrderStatus.PAID);
+                order.setSeatLocation(targetSeat); // 证据：大家都买到了 05车-01A
+                orders.put(orderId, order);
+
+                return LockResult.success(orderId, "抢座成功(冲突演示)", 600);
+            } else {
+                return LockResult.failure("座位已被抢", ErrorCode.TICKET_NOT_AVAILABLE.name());
+            }
+        } catch (InterruptedException e) {
+            return LockResult.failure("演示中断", ErrorCode.SYSTEM_ERROR.name());
+        }
+    }
+
+    // 3. 演示死锁 (循环等待)
+    // 定义两把静态锁
+    private static final Object lockA = new Object();
+    private static final Object lockB = new Object();
+
+    public LockResult processLockRequestDeadlock(PurchaseRequest request) {
+        // 根据用户ID或随机数决定锁顺序
+        // 假设 user1 先A后B，user2 先B后A
+        boolean lockOrderNormal = request.getTerminalId().hashCode() % 2 == 0;
+
+        System.out.println("💀 [死锁模式] 线程 " + Thread.currentThread().getName() + " 准备获取锁. 顺序: " + (lockOrderNormal ? "A->B" : "B->A"));
+
+        try {
+            if (lockOrderNormal) {
+                synchronized (lockA) {
+                    System.out.println("💀 线程 " + Thread.currentThread().getName() + " 持有 A, 等待 B...");
+                    Thread.sleep(100); // 持有A睡一会，保证对方能拿到B
+                    synchronized (lockB) {
+                        System.out.println("💀 线程 " + Thread.currentThread().getName() + " 拿到 B, 执行成功");
+                    }
+                }
+            } else {
+                synchronized (lockB) {
+                    System.out.println("💀 线程 " + Thread.currentThread().getName() + " 持有 B, 等待 A...");
+                    Thread.sleep(100); // 持有B睡一会，保证对方能拿到A
+                    synchronized (lockA) {
+                        System.out.println("💀 线程 " + Thread.currentThread().getName() + " 拿到 A, 执行成功");
+                    }
+                }
+            }
+            // 如果没死锁（不可能），返回成功
+            return LockResult.success(generateOrderId(), "死锁演示未生效(运气太好?)", 600);
+        } catch (InterruptedException e) {
+            return LockResult.failure("中断", ErrorCode.SYSTEM_ERROR.name());
+        }
+    }
 }

@@ -8,6 +8,8 @@ import com.bupt.ticket.common.utils.JsonUtils;
 import com.bupt.ticket.core.manager.TicketManager;
 import com.bupt.ticket.core.service.OrderService;
 import com.bupt.ticket.core.service.OrderServiceImpl;
+import com.bupt.ticket.core.service.TicketService;
+import com.bupt.ticket.core.service.TicketServiceImpl;
 
 import java.io.*;
 import java.net.Socket;
@@ -155,7 +157,12 @@ public class TicketServiceSocketAdapter {
 
     private SocketMessage handleLockTicketRequest(SocketMessage req) {
         PurchaseRequest pr = JsonUtils.fromJson(JsonUtils.toJson(req.getData()), PurchaseRequest.class);
-        return req.createResponse(ticketManager.processLockRequest(pr));
+
+        // 【修改】创建TicketService实例，通过服务层路由
+        TicketService ticketService = new TicketServiceImpl();
+        LockResult result = ticketService.processLockRequest(pr);  // ✅ 通过Service路由
+
+        return req.createResponse(result);
     }
 
     private SocketMessage handleConfirmPurchase(SocketMessage req) {

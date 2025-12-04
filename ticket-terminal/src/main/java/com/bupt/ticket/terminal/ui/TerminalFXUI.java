@@ -1,5 +1,6 @@
 package com.bupt.ticket.terminal.ui;
 
+import com.bupt.ticket.common.constants.TestMode;
 import com.bupt.ticket.terminal.api.TerminalServiceProxy;
 import com.bupt.ticket.terminal.service.TerminalService;
 import com.bupt.ticket.common.models.*;
@@ -349,6 +350,22 @@ public class TerminalFXUI {
 
         grid.add(new Label("乘车人数:"), 0, 3); grid.add(spinner, 1, 3);
 
+        // ✨【新增代码 START】✨ 并发测试模式选择
+        // 只有开发/测试人员才知道怎么用这个功能
+        ComboBox<com.bupt.ticket.common.constants.TestMode> testModeCombo = new ComboBox<>();
+        testModeCombo.getItems().addAll(TestMode.values());
+        testModeCombo.setValue(TestMode.NORMAL); // 默认为正常模式
+
+        // 为了美观，可以加一个 Tooltip
+        testModeCombo.setTooltip(new Tooltip("选择并发测试场景 (仅用于演示Bug)"));
+
+        // 稍微用一点红色提示，表明这是高级功能
+        Label modeLabel = new Label("测试模式:");
+        modeLabel.setStyle("-fx-text-fill: #d32f2f; -fx-font-weight: bold;");
+
+        grid.add(modeLabel, 0, 4);
+        grid.add(testModeCombo, 1, 4);
+
         dialog.getDialogPane().setContent(grid);
         ButtonType okType = new ButtonType("提交订单", ButtonBar.ButtonData.OK_DONE);
         dialog.getDialogPane().getButtonTypes().addAll(okType, ButtonType.CANCEL);
@@ -363,6 +380,11 @@ public class TerminalFXUI {
                 req.setTravelDate(tDate);
                 req.setSeatType(seatCombo.getValue());
                 req.setPassengerCount(spinner.getValue());
+
+                // ✨ 将选中的测试模式塞入请求
+                req.setTestMode(testModeCombo.getValue());
+
+                System.out.println("📤 [客户端] 准备发送请求，选择模式: " + req.getTestMode());
 
                 // 收集选中的座位
                 List<String> selectedSeats = seatButtons.stream()

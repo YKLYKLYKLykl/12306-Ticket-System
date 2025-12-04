@@ -1,5 +1,6 @@
 package com.bupt.ticket.core.service;
 
+import com.bupt.ticket.common.constants.TestMode;
 import com.bupt.ticket.core.manager.TicketManager;
 import com.bupt.ticket.common.models.*;
 import com.bupt.ticket.common.constants.ErrorCode;
@@ -88,11 +89,36 @@ public class TicketServiceImpl implements TicketService {
         long startTime = System.currentTimeMillis();
         try {
             validatePurchaseRequest(request);
-            logServiceCall("processLockRequest",
-                    "train=" + request.getTrainId() + ", seat=" + request.getSeatLabel());
 
-            // 调用 Manager 执行锁票（包含选座算法）
-            LockResult result = ticketManager.processLockRequest(request);
+            // 获取模式
+            com.bupt.ticket.common.constants.TestMode mode = request.getTestMode();
+            if (mode == null) mode = com.bupt.ticket.common.constants.TestMode.NORMAL;
+
+            // 🕵️‍♂️ 调试日志：证明代码跑到了这里
+            System.out.println("🚦 [路由调度] 收到请求，模式: " + mode + " | 线程: " + Thread.currentThread().getName());
+
+            LockResult result;
+
+            // ✅ 核心路由逻辑
+            switch (mode) {
+                case UNSAFE_OVERSOLD:
+                    System.out.println("👉 路由 -> 进入【超售演示】模式");
+                    result = ticketManager.processLockRequestUnsafe(request);
+                    break;
+                case UNSAFE_CONFLICT:
+                    System.out.println("👉 路由 -> 进入【座位冲突】模式");
+                    result = ticketManager.processLockRequestConflict(request);
+                    break;
+                case DEADLOCK:
+                    System.out.println("👉 路由 -> 进入【死锁演示】模式");
+                    result = ticketManager.processLockRequestDeadlock(request);
+                    break;
+                case NORMAL:
+                default:
+                    System.out.println("👉 路由 -> 进入【正常安全】模式");
+                    result = ticketManager.processLockRequest(request);
+                    break;
+            }
 
             if (result.isSuccess()) {
                 logServiceSuccess("processLockRequest", System.currentTimeMillis() - startTime);

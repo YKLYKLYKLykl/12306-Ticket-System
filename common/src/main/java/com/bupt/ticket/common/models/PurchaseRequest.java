@@ -1,6 +1,8 @@
 package com.bupt.ticket.common.models;
 
 import com.bupt.ticket.common.config.AppConfig;
+import com.bupt.ticket.common.constants.TestMode;
+
 import java.io.Serializable;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -24,6 +26,9 @@ public class PurchaseRequest implements Serializable {
     // 【新增】座位偏好标签 (A/B/C/D/F)
     private String seatLabel;
 
+    // 【新增】并发测试模式
+    private TestMode testMode;
+
     public PurchaseRequest() {}
 
     public PurchaseRequest(String terminalId, String trainId, String seatType, int passengerCount) {
@@ -31,11 +36,16 @@ public class PurchaseRequest implements Serializable {
         this.trainId = trainId;
         this.seatType = seatType;
         this.passengerCount = passengerCount;
+        // 默认使用正常模式
+        this.testMode = TestMode.NORMAL;
     }
 
     // Getter和Setter
     public String getSeatLabel() { return seatLabel; }
     public void setSeatLabel(String seatLabel) { this.seatLabel = seatLabel; }
+
+    public TestMode getTestMode() { return testMode; }
+    public void setTestMode(TestMode testMode) { this.testMode = testMode; }
 
     public String getTerminalId() { return terminalId; }
     public void setTerminalId(String terminalId) { this.terminalId = terminalId; }
@@ -110,7 +120,7 @@ public class PurchaseRequest implements Serializable {
 
     @Override
     public String toString() {
-        return String.format("PurchaseRequest{terminal='%s', train='%s', seatType='%s', seatLabel='%s', passengers=%d}",
-                terminalId, trainId, seatType, seatLabel, passengerCount);
+        return String.format("PurchaseRequest{terminal='%s', train='%s', seatType='%s', seatLabel='%s', testMode=%s, passengers=%d}",
+                terminalId, trainId, seatType, seatLabel, testMode, passengerCount);
     }
 }
