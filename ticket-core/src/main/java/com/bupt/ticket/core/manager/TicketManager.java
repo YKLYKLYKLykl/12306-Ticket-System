@@ -580,39 +580,130 @@ public class TicketManager {
     }
 
     // 2. 演示座位冲突 (Check-Then-Act 非原子性)
-    // 需要一个临时的非线程安全 Map 来演示
-    private final Map<String, String> unsafeSeatMap = new HashMap<>();
-
     public LockResult processLockRequestConflict(PurchaseRequest request) {
         String trainId = request.getTrainId();
-        String targetSeat = "05车-01A"; // 所有人抢同一个座位
+        String seatType = request.getSeatType();
+        int passengerCount = request.getPassengerCount();
+
+        System.out.println("⚡ [冲突演示] 线程 " + Thread.currentThread().getName() +
+                " 开始处理，终端=" + request.getTerminalId());
 
         try {
-            // 1. Check: 检查座位是否为空
-            if (!unsafeSeatMap.containsKey(targetSeat)) {
-                System.out.println("⚡ [冲突模式] 线程 " + Thread.currentThread().getName() + " 发现座位 " + targetSeat + " 空闲");
+            Train train = trainInventory.get(trainId);
+            if (train == null) return LockResult.failure("车次不存在", ErrorCode.INVALID_TRAIN_ID.name());
 
-                // ⚠️ 关键点：在检查和行动之间睡觉，让别的线程也进来
-                Thread.sleep(100);
+            // 🎯【使用基础选座算法】
+            List<String> assignedSeats = allocateBasicSeats(train, seatType, passengerCount);
 
-                // 2. Act: 占用座位
-                unsafeSeatMap.put(targetSeat, request.getTerminalId());
-
-                // 生成订单
-                String orderId = generateOrderId();
-                Order order = new Order(orderId, request.getTerminalId(), request);
-                order.setStatus(OrderStatus.PAID);
-                order.setSeatLocation(targetSeat); // 证据：大家都买到了 05车-01A
-                orders.put(orderId, order);
-
-                return LockResult.success(orderId, "抢座成功(冲突演示)", 600);
-            } else {
-                return LockResult.failure("座位已被抢", ErrorCode.TICKET_NOT_AVAILABLE.name());
+            if (assignedSeats.isEmpty()) {
+                return LockResult.failure("无可用座位", ErrorCode.TICKET_NOT_AVAILABLE.name());
             }
+
+            String targetSeat = assignedSeats.get(0);
+            System.out.println("🔍 [冲突演示] 线程 " + Thread.currentThread().getName() +
+                    " 基础算法找到座位: " + targetSeat);
+
+            // 🔴【关键修改1】移除同步检查，让检查和占用分离
+            // 第一步：检查座位是否空闲（非原子）
+            Set<String> occupied = occupiedSeats.get(trainId);
+            boolean seatAvailable = (occupied == null || !occupied.contains(targetSeat));
+
+            System.out.println("📊 [冲突演示] 线程 " + Thread.currentThread().getName() +
+                    " 检查座位 " + targetSeat + " 状态: " +
+                    (seatAvailable ? "空闲" : "已占用"));
+
+            // 第二步：模拟业务处理延迟（制造竞态窗口）
+            Thread.sleep(200);  // 200ms延迟，足够另一个线程介入
+
+            // 🔴【关键修改2】不重新检查，直接调用executeLockTicketForConflict
+            // 让executeLockTicketForConflict中的非原子座位占用逻辑产生冲突
+            return executeLockTicketForConflict(train, seatType, passengerCount,
+                    request, assignedSeats);
+
         } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             return LockResult.failure("演示中断", ErrorCode.SYSTEM_ERROR.name());
+        } catch (Exception e) {
+            e.printStackTrace();
+            return LockResult.failure("系统异常: " + e.getMessage(), ErrorCode.SYSTEM_ERROR.name());
         }
     }
+
+    /**
+     * 基于正常executeLockTicket修改，移除了部分同步保护
+     */
+    /**
+     * 冲突演示专用的锁票方法：非原子操作，展示竞态条件
+     */
+    private LockResult executeLockTicketForConflict(Train train, String seatType, int count,
+                                                    PurchaseRequest request, List<String> allocatedSeats) {
+        String trainId = train.getTrainId();
+
+        // 1. 扣减库存（非原子操作，可能产生超售）
+        Map<String, Integer> inventory = train.getSeatInventory();
+        int currentStock = inventory.get(seatType);
+        System.out.println("🔢 [冲突演示] 线程" + Thread.currentThread().getName() +
+                " 扣减前库存: " + currentStock);
+
+        // 这里可能被其他线程中断！
+        inventory.put(seatType, currentStock - count);
+
+        // 🔴【关键修改】非原子的座位占用 - 这是真正的Check-Then-Act竞态条件点
+        Set<String> occupied = occupiedSeats.get(trainId);
+        if (occupied == null) {
+            occupied = ConcurrentHashMap.newKeySet();
+            occupiedSeats.put(trainId, occupied);
+        }
+
+        // 检查座位是否已被占用（但此时可能已被其他线程占用）
+        boolean hasConflict = false;
+        for (String seat : allocatedSeats) {
+            if (occupied.contains(seat)) {
+                hasConflict = true;
+                System.out.println("🚨 [冲突演示] 座位冲突！座位 " + seat + " 已被其他线程占用");
+            }
+        }
+
+        // 无论是否冲突，都尝试占用这些座位
+        // 注意：由于occupied是Set，如果座位已被占用，这里不会重复添加
+        // 但我们已经记录了冲突状态
+        occupied.addAll(allocatedSeats);
+
+        // 3. 格式化座位展示
+        StringBuilder locBuilder = new StringBuilder();
+        for (String seat : allocatedSeats) {
+            String[] parts = seat.split("-");
+            if (locBuilder.length() > 0) locBuilder.append(", ");
+            locBuilder.append(Integer.parseInt(parts[0])).append("车")
+                    .append(Integer.parseInt(parts[1])).append(parts[2])
+                    .append("号");
+        }
+
+        String orderId = generateOrderId();
+        Order order = new Order(orderId, request.getTerminalId(), request);
+        order.setStatus(OrderStatus.PENDING_PAYMENT);
+        order.setLockTimeout(TimeUtils.getFutureTime(AppConfig.Business.LOCK_TIMEOUT_SECONDS));
+        order.setSeatLocation(locBuilder.toString());
+
+        orders.put(orderId, order);
+        notifyOrderCreated(order);
+
+        // 记录冲突信息
+        String message;
+        if (hasConflict) {
+            message = "⚠️ 座位冲突演示：检测到座位重复分配！多个订单分配到同一座位 " + locBuilder.toString();
+            System.out.println("🚨🚨🚨 冲突确认！订单 " + orderId + " 与其他订单座位冲突");
+        } else {
+            message = "锁票成功（冲突演示模式）";
+        }
+
+        System.out.println("🔓 [冲突演示] 线程" + Thread.currentThread().getName() +
+                " 完成订单: " + orderId + " -> " + locBuilder.toString() +
+                " 当前库存: " + inventory.get(seatType));
+
+        return LockResult.success(orderId, message, AppConfig.Business.LOCK_TIMEOUT_SECONDS);
+    }
+
 
     // 3. 演示死锁 (循环等待)
     // 定义两把静态锁
@@ -649,5 +740,35 @@ public class TicketManager {
         } catch (InterruptedException e) {
             return LockResult.failure("中断", ErrorCode.SYSTEM_ERROR.name());
         }
+    }
+
+    /**
+     * 基础选座算法（非智能，用于冲突演示）
+     * 原理：按顺序查找第一个空闲座位
+     */
+    private List<String> allocateBasicSeats(Train train, String seatType, int count) {
+        List<String> result = new ArrayList<>();
+        Set<String> taken = occupiedSeats.get(train.getTrainId());
+
+        List<Integer> carriageList = getCarriagesByType(seatType);
+        List<String> allColumns = getColumnsByType(seatType);
+
+        // 简单的顺序查找：车厢→排→列
+        for (int car : carriageList) {
+            for (int row = 1; row <= train.getRowCount(); row++) {
+                for (String col : allColumns) {
+                    String seatId = String.format("%02d-%02d-%s", car, row, col);
+
+                    // 🔴【关键】在冲突演示中，我们故意不立即检查占用状态
+                    // 而是先"发现"座位，然后延迟，最后再检查
+                    if (count == 1) {  // 单人选座简化处理
+                        result.add(seatId);
+                        return result;
+                    }
+                }
+            }
+        }
+
+        return result;  // 空列表表示无可用座位
     }
 }
