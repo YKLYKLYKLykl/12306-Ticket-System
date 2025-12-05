@@ -370,6 +370,47 @@ public class TerminalFXUI {
         ButtonType okType = new ButtonType("提交订单", ButtonBar.ButtonData.OK_DONE);
         dialog.getDialogPane().getButtonTypes().addAll(okType, ButtonType.CANCEL);
 
+        // ✨【新增代码 START】✨ 往返票选择（简单版）
+        HBox roundTripBox = new HBox(10);
+        CheckBox roundTripCheck = new CheckBox("购买往返票");
+        Label returnTrainLabel = new Label("返程车次:");
+        ComboBox<String> returnTrainCombo = new ComboBox<>();
+        returnTrainLabel.setVisible(false);
+        returnTrainCombo.setVisible(false);
+
+        // 监听往返票复选框变化
+        roundTripCheck.selectedProperty().addListener((obs, oldVal, newVal) -> {
+            returnTrainLabel.setVisible(newVal);
+            returnTrainCombo.setVisible(newVal);
+
+            if (newVal) {
+                // 自动填充返程车次选项（排除当前去程车次）
+                new Thread(() -> {
+                    try {
+                        List<Train> allTrains = getTerminalService().refreshTrainList();
+                        Platform.runLater(() -> {
+                            returnTrainCombo.getItems().clear();
+                            for (Train t : allTrains) {
+                                // 排除去程车次，避免无效往返票
+                                if (!t.getTrainId().equals(train.getTrainId())) {
+                                    returnTrainCombo.getItems().add(t.getTrainId());
+                                }
+                            }
+                            if (!returnTrainCombo.getItems().isEmpty()) {
+                                returnTrainCombo.getSelectionModel().select(0);
+                            }
+                        });
+                    } catch (Exception e) {
+                        Platform.runLater(() -> logMessage("加载返程车次失败: " + e.getMessage()));
+                    }
+                }).start();
+            }
+        });
+
+        roundTripBox.getChildren().addAll(roundTripCheck, returnTrainLabel, returnTrainCombo);
+        grid.add(roundTripBox, 0, 5, 2, 1); // 跨两列，第5行
+
+
         dialog.setResultConverter(btn -> {
             if (btn == okType) {
                 PurchaseRequest req = new PurchaseRequest();
@@ -384,7 +425,29 @@ public class TerminalFXUI {
                 // ✨ 将选中的测试模式塞入请求
                 req.setTestMode(testModeCombo.getValue());
 
-                System.out.println("📤 [客户端] 准备发送请求，选择模式: " + req.getTestMode());
+                // ✨【新增】往返票处理
+                if (roundTripCheck.isSelected()) {
+                    String returnTrainId = returnTrainCombo.getValue();
+                    if (returnTrainId != null && !returnTrainId.trim().isEmpty()) {
+                        req.setRoundTrip(true);
+                        req.setReturnTrainId(returnTrainId);
+                        // 返程席位类型默认同去程
+                        req.setReturnSeatType(seatCombo.getValue());
+
+                        System.out.println("🚄 [往返票] 去程: " + train.getTrainId() +
+                                " → 返程: " + returnTrainId);
+
+                        // ✨【死锁演示专用】在DEADLOCK模式下，添加特殊标记
+                        if (testModeCombo.getValue() == TestMode.DEADLOCK) {
+                            System.out.println("💀 [死锁演示] 往返票锁定顺序将被故意颠倒");
+                        }
+                    } else {
+                        Platform.runLater(() -> {
+                            showAlert(Alert.AlertType.WARNING, "提示", "请选择返程车次");
+                        });
+                        return null; // 阻止对话框关闭
+                    }
+                }
 
                 // 收集选中的座位
                 List<String> selectedSeats = seatButtons.stream()

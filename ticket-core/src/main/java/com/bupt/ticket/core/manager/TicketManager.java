@@ -98,7 +98,31 @@ public class TicketManager {
 
     // ==================== 核心锁票流程 ====================
 
-    public LockResult processLockRequest(PurchaseRequest request) {
+    /**
+     * 处理锁票请求 - 增强版，支持往返票（NORMAL模式下自动识别）
+     * 使用一致性顺序锁防止死锁
+     */
+    public LockResult processLockRequestEnhanced(PurchaseRequest request) {
+        if (!isRunning) return LockResult.failure("系统未就绪", ErrorCode.SYSTEM_ERROR.name());
+
+        // 1. 检查往返票功能是否启用
+        if (request.isRoundTrip() && !AppConfig.Business.ROUND_TRIP_ENABLED) {
+            return LockResult.failure("往返票功能未启用", ErrorCode.ROUND_TRIP_NOT_ENABLED.name());
+        }
+
+        // 2. 根据购票类型路由
+        if (request.isRoundTrip()) {
+            return processRoundTripLockRequestSafe(request);
+        } else {
+            // 单程票保持原有逻辑（根据TestMode）
+            return processSingleTripLockRequest(request);
+        }
+    }
+
+    /**
+     * 处理单程票锁票请求（保持原有逻辑）
+     */
+    public LockResult processSingleTripLockRequest(PurchaseRequest request) {
         if (!isRunning) return LockResult.failure("系统未就绪", ErrorCode.SYSTEM_ERROR.name());
 
         String trainId = request.getTrainId();
@@ -134,6 +158,234 @@ public class TicketManager {
             }
         }
     }
+
+    /**
+     * 安全处理往返票锁票请求（一致性顺序锁）
+     * 在NORMAL模式下自动调用，防止死锁
+     */
+    public LockResult processRoundTripLockRequestSafe(PurchaseRequest request) {
+        if (!isRunning) return LockResult.failure("系统未就绪", ErrorCode.SYSTEM_ERROR.name());
+
+        String goTrainId = request.getTrainId();
+        String returnTrainId = request.getReturnTrainId();
+        String goSeatType = request.getSeatType();
+        String returnSeatType = request.getEffectiveReturnSeatType();
+        int passengerCount = request.getPassengerCount();
+        String preferSeatLabel = request.getSeatLabel();
+
+        // 验证往返票参数
+        if (returnTrainId == null || returnTrainId.trim().isEmpty()) {
+            return LockResult.failure("往返票必须指定返程车次", ErrorCode.INVALID_PARAMETER.name());
+        }
+
+        // 检查是否尝试锁定同一车次（无效的往返票）
+        if (goTrainId.equals(returnTrainId)) {
+            return LockResult.failure("去程和返程不能是同一车次", ErrorCode.INVALID_PARAMETER.name());
+        }
+
+        System.out.println("🚄 处理往返票: " + goTrainId + " → " + returnTrainId +
+                " | 线程: " + Thread.currentThread().getName() +
+                " | 模式: " + request.getTestMode());
+
+        // =============== 核心：一致性顺序锁实现 ===============
+
+        // 1. 按全局规则排序车次（破坏循环等待条件）
+        String firstTrainId, secondTrainId;
+        String firstSeatType, secondSeatType;
+        boolean firstIsGoTrain;
+
+        if (goTrainId.compareTo(returnTrainId) < 0) {
+            // 按字典序，goTrainId在前
+            firstTrainId = goTrainId;
+            secondTrainId = returnTrainId;
+            firstSeatType = goSeatType;
+            secondSeatType = returnSeatType;
+            firstIsGoTrain = true;
+        } else {
+            // 按字典序，returnTrainId在前
+            firstTrainId = returnTrainId;
+            secondTrainId = goTrainId;
+            firstSeatType = returnSeatType;
+            secondSeatType = goSeatType;
+            firstIsGoTrain = false;
+        }
+
+        System.out.println("🔒 往返票锁定顺序: " + firstTrainId + " → " + secondTrainId +
+                " | 所有线程都遵守此顺序，避免死锁");
+
+        // 2. 按统一顺序加锁（所有线程都遵守此规则）
+        synchronized (getTrainLock(firstTrainId)) {
+            synchronized (getTrainLock(secondTrainId)) {
+                try {
+                    // 3. 检查第一个车次的余票
+                    Train firstTrain = trainInventory.get(firstTrainId);
+                    if (firstTrain == null) {
+                        return LockResult.failure("车次不存在: " + firstTrainId,
+                                ErrorCode.INVALID_TRAIN_ID.name());
+                    }
+
+                    Map<String, Integer> firstInventory = firstTrain.getSeatInventory();
+                    if (!firstInventory.containsKey(firstSeatType)) {
+                        return LockResult.failure("席位类型错误: " + firstSeatType +
+                                        " (车次: " + firstTrainId + ")",
+                                ErrorCode.INVALID_SEAT_TYPE.name());
+                    }
+
+                    int firstAvailable = firstInventory.get(firstSeatType);
+                    if (firstAvailable < passengerCount) {
+                        return LockResult.failure("车次 " + firstTrainId + " 余票不足",
+                                ErrorCode.TICKET_NOT_AVAILABLE.name());
+                    }
+
+                    // 4. 检查第二个车次的余票
+                    Train secondTrain = trainInventory.get(secondTrainId);
+                    if (secondTrain == null) {
+                        return LockResult.failure("车次不存在: " + secondTrainId,
+                                ErrorCode.INVALID_TRAIN_ID.name());
+                    }
+
+                    Map<String, Integer> secondInventory = secondTrain.getSeatInventory();
+                    if (!secondInventory.containsKey(secondSeatType)) {
+                        return LockResult.failure("席位类型错误: " + secondSeatType +
+                                        " (车次: " + secondTrainId + ")",
+                                ErrorCode.INVALID_SEAT_TYPE.name());
+                    }
+
+                    int secondAvailable = secondInventory.get(secondSeatType);
+                    if (secondAvailable < passengerCount) {
+                        return LockResult.failure("车次 " + secondTrainId + " 余票不足",
+                                ErrorCode.TICKET_NOT_AVAILABLE.name());
+                    }
+
+                    // 5. 分配座位（分别分配，保持智能选座）
+                    List<String> goAssignedSeats;
+                    List<String> returnAssignedSeats;
+
+                    if (firstIsGoTrain) {
+                        // 第一个车次是去程
+                        goAssignedSeats = allocateSmartSeats(firstTrain, goSeatType,
+                                passengerCount, preferSeatLabel);
+                        returnAssignedSeats = allocateSmartSeats(secondTrain, returnSeatType,
+                                passengerCount, preferSeatLabel);
+                    } else {
+                        // 第一个车次是返程
+                        returnAssignedSeats = allocateSmartSeats(firstTrain, returnSeatType,
+                                passengerCount, preferSeatLabel);
+                        goAssignedSeats = allocateSmartSeats(secondTrain, goSeatType,
+                                passengerCount, preferSeatLabel);
+                    }
+
+                    if (goAssignedSeats.size() < passengerCount) {
+                        return LockResult.failure("去程车次 " + goTrainId + " 无法分配连续座位",
+                                ErrorCode.TICKET_NOT_AVAILABLE.name());
+                    }
+
+                    if (returnAssignedSeats.size() < passengerCount) {
+                        return LockResult.failure("返程车次 " + returnTrainId + " 无法分配连续座位",
+                                ErrorCode.RETURN_TICKET_NOT_AVAILABLE.name());
+                    }
+
+                    // 6. 执行往返票锁票（原子操作）
+                    return executeRoundTripLockTicket(goTrainId, returnTrainId,
+                            goSeatType, returnSeatType, passengerCount, request,
+                            goAssignedSeats, returnAssignedSeats);
+
+                } catch (Exception e) {
+                    e.printStackTrace();
+                    return LockResult.failure("往返票处理异常: " + e.getMessage(),
+                            ErrorCode.SYSTEM_ERROR.name());
+                }
+            }
+        }
+    }
+
+    /**
+     * 执行往返票锁票（原子操作）
+     */
+    private LockResult executeRoundTripLockTicket(String goTrainId, String returnTrainId,
+                                                  String goSeatType, String returnSeatType, int passengerCount,
+                                                  PurchaseRequest request, List<String> goSeats, List<String> returnSeats) {
+
+        try {
+            Train goTrain = trainInventory.get(goTrainId);
+            Train returnTrain = trainInventory.get(returnTrainId);
+
+            if (goTrain == null || returnTrain == null) {
+                return LockResult.failure("车次不存在", ErrorCode.INVALID_TRAIN_ID.name());
+            }
+
+            // 1. 扣减去程库存
+            Map<String, Integer> goInventory = goTrain.getSeatInventory();
+            goInventory.put(goSeatType, goInventory.get(goSeatType) - passengerCount);
+
+            // 2. 扣减返程库存
+            Map<String, Integer> returnInventory = returnTrain.getSeatInventory();
+            returnInventory.put(returnSeatType, returnInventory.get(returnSeatType) - passengerCount);
+
+            // 3. 占用座位
+            occupiedSeats.get(goTrainId).addAll(goSeats);
+            occupiedSeats.get(returnTrainId).addAll(returnSeats);
+
+            // 4. 格式化座位展示
+            StringBuilder seatBuilder = new StringBuilder();
+            seatBuilder.append("【去程】").append(goTrainId).append("次: ");
+            for (String seat : goSeats) {
+                String[] parts = seat.split("-");
+                seatBuilder.append(Integer.parseInt(parts[0])).append("车")
+                        .append(Integer.parseInt(parts[1])).append(parts[2])
+                        .append("号 ");
+            }
+            seatBuilder.append("| 【返程】").append(returnTrainId).append("次: ");
+            for (String seat : returnSeats) {
+                String[] parts = seat.split("-");
+                seatBuilder.append(Integer.parseInt(parts[0])).append("车")
+                        .append(Integer.parseInt(parts[1])).append(parts[2])
+                        .append("号 ");
+            }
+
+            // 5. 生成往返票订单（特殊前缀标识）
+            String orderId = "RT-" + generateOrderId();
+            Order order = new Order(orderId, request.getTerminalId(), request);
+            order.setStatus(OrderStatus.PENDING_PAYMENT);
+            order.setLockTimeout(TimeUtils.getFutureTime(AppConfig.Business.ROUND_TRIP_LOCK_TIMEOUT));
+            order.setSeatLocation(seatBuilder.toString());
+
+            // 存储往返票关联信息
+            order.setTrainId(goTrainId + "|" + returnTrainId); // 用|分隔两个车次
+            order.setSeatType(goSeatType + "|" + returnSeatType); // 用|分隔两个座位类型
+
+            orders.put(orderId, order);
+            notifyOrderCreated(order);
+
+            // 6. 创建往返票锁记录（一个订单对应两个车次的锁）
+            TicketLock goLock = new TicketLock(orderId, goTrainId, goSeatType,
+                    passengerCount, order.getLockTimeout());
+            goLock.setLockedSeatIds(goSeats);
+
+            TicketLock returnLock = new TicketLock(orderId, returnTrainId, returnSeatType,
+                    passengerCount, order.getLockTimeout());
+            returnLock.setLockedSeatIds(returnSeats);
+
+            // 使用复合键存储往返票锁
+            ticketLocks.put(orderId + "-GO", goLock);
+            ticketLocks.put(orderId + "-RET", returnLock);
+
+            currentActiveLocks.addAndGet(2); // 两个车次的锁
+
+            System.out.println("🎫 往返票锁票成功: " + orderId +
+                    " | 去程: " + goTrainId + "(" + goSeats.size() + "座)" +
+                    " | 返程: " + returnTrainId + "(" + returnSeats.size() + "座)");
+
+            return LockResult.success(orderId, "往返票锁票成功",
+                    AppConfig.Business.ROUND_TRIP_LOCK_TIMEOUT);
+
+        } catch (Exception e) {
+            e.printStackTrace();
+            return LockResult.failure("往返票锁票异常: " + e.getMessage(),
+                    ErrorCode.SYSTEM_ERROR.name());
+        }
+    }
+
 
     /**
      * 【核心算法】智能座位分配
@@ -432,7 +684,7 @@ public class TicketManager {
             while (isRunning) {
                 try {
                     PurchaseRequest req = purchaseQueue.poll(1, TimeUnit.SECONDS);
-                    if (req != null) processLockRequest(req);
+                    if (req != null) processSingleTripLockRequest(req);
                 } catch (Exception e) {}
             }
         });
@@ -452,7 +704,12 @@ public class TicketManager {
         return "ORD" + System.currentTimeMillis() + ThreadLocalRandom.current().nextInt(100, 999);
     }
 
-    private Object getTrainLock(String trainId) { return trainId.intern(); }
+    private final ConcurrentHashMap<String, Object> trainLocks = new ConcurrentHashMap<>();
+
+    // 修改getTrainLock方法
+    private Object getTrainLock(String trainId) {
+        return trainLocks.computeIfAbsent(trainId, k -> new Object());
+    }
 
     private void notifyOrderCreated(Order order) {
         try { OrderManager.getInstance().onOrderCreated(order); } catch(Exception e){}
@@ -483,6 +740,7 @@ public class TicketManager {
     // ==================== 【新增】并发测试专用逻辑 ====================
 
     // 1. 演示超售 (无锁 + 延迟)
+
     public LockResult processLockRequestUnsafe(PurchaseRequest request) {
         if (!isRunning) return LockResult.failure("系统未就绪", ErrorCode.SYSTEM_ERROR.name());
 
@@ -770,5 +1028,116 @@ public class TicketManager {
         }
 
         return result;  // 空列表表示无可用座位
+    }
+
+    /**
+     * 【新增】往返票死锁演示方法（仅用于教学，不集成到正常流程）
+     * 可以在DEADLOCK模式下调用，展示如果不使用一致性顺序锁会发生什么
+     */
+    public LockResult processRoundTripDeadlockDemo(PurchaseRequest request) {
+        if (!isRunning) return LockResult.failure("系统未就绪", ErrorCode.SYSTEM_ERROR.name());
+
+        // 验证往返票参数
+        if (!request.isRoundTrip() || request.getReturnTrainId() == null) {
+            return LockResult.failure("非往返票请求", ErrorCode.INVALID_PARAMETER.name());
+        }
+
+        String goTrainId = request.getTrainId();
+        String returnTrainId = request.getReturnTrainId();
+
+        System.out.println("💀 往返票死锁演示: " + goTrainId + " ↔ " + returnTrainId +
+                " | 线程: " + Thread.currentThread().getName());
+
+        // 根据线程ID决定锁定顺序（制造死锁）
+        // 1. 根据线程ID决定锁定顺序（简单暴力，确保死锁）
+        long threadId = Thread.currentThread().getId();
+        boolean lockGoFirst = (threadId % 2 == 1); // 奇数线程先锁去程
+
+        String firstTrainId, secondTrainId, firstType, secondType;
+
+        if (lockGoFirst) {
+            // 奇数线程：先锁去程，再锁返程
+            firstTrainId = goTrainId;
+            secondTrainId = returnTrainId;
+            firstType = "去程";
+            secondType = "返程";
+            System.out.println("🔒 线程" + threadId + " (奇数) 将按顺序锁定: " +
+                    firstType + "(" + firstTrainId + ") → " +
+                    secondType + "(" + secondTrainId + ")");
+        } else {
+            // 偶数线程：先锁返程，再锁去程（反向！）
+            firstTrainId = returnTrainId;
+            secondTrainId = goTrainId;
+            firstType = "返程";
+            secondType = "去程";
+            System.out.println("🔒 线程" + threadId + " (偶数) 将按反向顺序锁定: " +
+                    firstType + "(" + firstTrainId + ") → " +
+                    secondType + "(" + secondTrainId + ")");
+        }
+
+        // 2. 按确定顺序加锁
+        synchronized (getTrainLock(firstTrainId)) {
+            System.out.println("✅ 线程" + threadId + " 成功锁定" + firstType + "车次: " + firstTrainId);
+
+            try {
+                // 【关键】增加等待时间，让另一个线程有机会拿到另一个锁
+                Thread.sleep(1500); // 1.5秒，足够另一个线程启动并获取另一个锁
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return LockResult.failure("演示中断", ErrorCode.SYSTEM_ERROR.name());
+            }
+
+            System.out.println("⌛ 线程" + threadId + " 尝试锁定" + secondType + "车次: " + secondTrainId);
+
+            synchronized (getTrainLock(secondTrainId)) {
+                // 【死锁情况下，代码永远不会执行到这里】
+                System.out.println("❌❌❌ 线程" + threadId + " 成功锁定两个车次 - 死锁未发生！");
+
+                // 如果执行到这里，说明死锁没发生，返回一个特殊的失败结果
+                return LockResult.failure(
+                        "死锁演示失败：两个锁都获取到了，可能是因为另一个线程已结束",
+                        ErrorCode.SYSTEM_ERROR.name()
+                );
+            }
+        }
+    }
+
+    /**
+     * 模拟往返票成功（用于死锁演示）
+     */
+    private LockResult simulateRoundTripSuccess(PurchaseRequest request) {
+        try {
+            Thread.sleep(200); // 模拟购票处理
+            String orderId = "DEADLOCK-RT-" + System.currentTimeMillis();
+            System.out.println("🎫 往返票死锁演示成功（理论上不会执行到这里）: " + orderId);
+            return LockResult.success(orderId, "往返票死锁演示成功", 1800);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return LockResult.failure("演示中断", ErrorCode.SYSTEM_ERROR.name());
+        }
+    }
+
+    // ==================== 【新增】辅助方法 ====================
+
+    /**
+     * 释放往返票锁定资源（用于订单取消或超时）
+     */
+    private void releaseRoundTripLockedResources(String orderId) {
+        // 查找往返票相关的两个锁记录
+        TicketLock goLock = ticketLocks.get(orderId + "-GO");
+        TicketLock returnLock = ticketLocks.get(orderId + "-RET");
+
+        if (goLock != null) {
+            releaseLockedResources(goLock);
+            ticketLocks.remove(orderId + "-GO");
+        }
+
+        if (returnLock != null) {
+            releaseLockedResources(returnLock);
+            ticketLocks.remove(orderId + "-RET");
+        }
+
+        // 更新活跃锁计数（减去2个）
+        currentActiveLocks.addAndGet(-2);
     }
 }

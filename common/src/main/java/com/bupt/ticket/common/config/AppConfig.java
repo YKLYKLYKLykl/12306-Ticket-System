@@ -20,8 +20,11 @@ public class AppConfig {
         public static final int MAX_PASSENGERS = 5;            // 最大购票人数
         public static final int LOCK_TIMEOUT_SECONDS = 60;     // 1分钟锁票超时
         public static final int UI_REFRESH_INTERVAL = 3;       // 3秒UI刷新周期
-    }
 
+        // =============== 【新增】往返票配置 ===============
+        public static final int ROUND_TRIP_LOCK_TIMEOUT = 90;  // 往返票锁定时长90秒
+        public static final boolean ROUND_TRIP_ENABLED = true; // 是否启用往返票功能
+    }
 
     // 系统配置
     public static class System {

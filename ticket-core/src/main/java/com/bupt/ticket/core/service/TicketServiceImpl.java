@@ -1,5 +1,6 @@
 package com.bupt.ticket.core.service;
 
+import com.bupt.ticket.common.config.AppConfig;
 import com.bupt.ticket.common.constants.TestMode;
 import com.bupt.ticket.core.manager.TicketManager;
 import com.bupt.ticket.common.models.*;
@@ -94,7 +95,7 @@ public class TicketServiceImpl implements TicketService {
             com.bupt.ticket.common.constants.TestMode mode = request.getTestMode();
             if (mode == null) mode = com.bupt.ticket.common.constants.TestMode.NORMAL;
 
-            // 🕵️‍♂️ 调试日志：证明代码跑到了这里
+            // 调试日志：证明代码跑到了这里
             System.out.println("🚦 [路由调度] 收到请求，模式: " + mode + " | 线程: " + Thread.currentThread().getName());
 
             LockResult result;
@@ -103,22 +104,47 @@ public class TicketServiceImpl implements TicketService {
             switch (mode) {
                 case UNSAFE_OVERSOLD:
                     System.out.println("👉 路由 -> 进入【超售演示】模式");
-                    result = ticketManager.processLockRequestUnsafe(request);
+                    if (request.isRoundTrip()) {
+                        System.out.println("⚠️ 往返票不支持超售演示，转为安全模式");
+                        result = ticketManager.processRoundTripLockRequestSafe(request);
+                    } else {
+                        result = ticketManager.processLockRequestUnsafe(request);
+                    }
                     break;
+
                 case UNSAFE_CONFLICT:
                     System.out.println("👉 路由 -> 进入【座位冲突】模式");
-                    result = ticketManager.processLockRequestConflict(request);
+                    if (request.isRoundTrip()) {
+                        System.out.println("⚠️ 往返票不支持冲突演示，转为安全模式");
+                        result = ticketManager.processRoundTripLockRequestSafe(request);
+                    } else {
+                        result = ticketManager.processLockRequestConflict(request);
+                    }
                     break;
+
                 case DEADLOCK:
                     System.out.println("👉 路由 -> 进入【死锁演示】模式");
-                    result = ticketManager.processLockRequestDeadlock(request);
+                    if (request.isRoundTrip()) {
+                        System.out.println("⚠️ 往返票死锁演示（故意制造死锁）");
+                        result = ticketManager.processRoundTripDeadlockDemo(request);
+                    } else {
+                        result = ticketManager.processLockRequestDeadlock(request);
+                    }
                     break;
+
                 case NORMAL:
                 default:
                     System.out.println("👉 路由 -> 进入【正常安全】模式");
-                    result = ticketManager.processLockRequest(request);
+                    // 在NORMAL模式下，自动识别往返票并使用安全方案
+                    if (request.isRoundTrip()) {
+                        System.out.println("🎯 识别为往返票，使用一致性顺序锁安全方案");
+                        result = ticketManager.processRoundTripLockRequestSafe(request);
+                    } else {
+                        result = ticketManager.processSingleTripLockRequest(request); // 原有单程票逻辑
+                    }
                     break;
             }
+
 
             if (result.isSuccess()) {
                 logServiceSuccess("processLockRequest", System.currentTimeMillis() - startTime);
@@ -136,6 +162,13 @@ public class TicketServiceImpl implements TicketService {
     public boolean confirmPayment(String orderId) throws TicketSystemException {
         try {
             if (orderId == null) throw new TicketSystemException(ErrorCode.INVALID_PARAMETER, "订单号为空");
+
+            // 处理往返票订单（以RT-开头）
+            if (orderId.startsWith("RT-")) {
+                return confirmRoundTripPayment(orderId);
+            }
+
+            // 单程票原有逻辑
             boolean success = ticketManager.confirmPayment(orderId);
             if (!success) logServiceWarning("confirmPayment", "支付确认失败: " + orderId);
             return success;
@@ -145,16 +178,34 @@ public class TicketServiceImpl implements TicketService {
         }
     }
 
+    /**
+     * 确认往返票支付
+     */
+    private boolean confirmRoundTripPayment(String orderId) {
+        System.out.println("💰 确认往返票支付: " + orderId);
+        // 这里可以扩展往返票支付逻辑
+        // 目前暂时复用单程票逻辑
+        return ticketManager.confirmPayment(orderId);
+    }
+
     @Override
     public boolean cancelOrder(String orderId) throws TicketSystemException {
         try {
             if (orderId == null) return false;
+
+            // 处理往返票订单
+            if (orderId.startsWith("RT-")) {
+                System.out.println("🗑️ 取消往返票订单: " + orderId);
+                // 这里需要特殊处理往返票取消，释放两个车次的资源
+            }
+
             return ticketManager.cancelOrder(orderId);
         } catch (Exception e) {
             logServiceError("cancelOrder", e);
             throw new TicketSystemException(ErrorCode.SYSTEM_ERROR, "取消订单异常");
         }
     }
+
 
     // ==================== 查询与监控 ====================
 
@@ -165,7 +216,9 @@ public class TicketServiceImpl implements TicketService {
 
     @Override
     public String getServiceStatus() {
-        return ticketManager.getManagerStatus();
+        String baseStatus = ticketManager.getManagerStatus();
+        String roundTripStatus = AppConfig.Business.ROUND_TRIP_ENABLED ? "✅ 往返票功能已启用" : "❌ 往返票功能未启用";
+        return baseStatus + " | " + roundTripStatus;
     }
 
     // ==================== 验证与日志辅助 ====================
@@ -178,6 +231,11 @@ public class TicketServiceImpl implements TicketService {
     private void validatePurchaseRequest(PurchaseRequest request) throws TicketSystemException {
         if (request == null || !request.isValid())
             throw new TicketSystemException(ErrorCode.INVALID_PARAMETER, "购票请求参数无效");
+
+        // 往返票额外验证
+        if (request.isRoundTrip() && !AppConfig.Business.ROUND_TRIP_ENABLED) {
+            throw new TicketSystemException(ErrorCode.ROUND_TRIP_NOT_ENABLED, "往返票功能未启用");
+        }
     }
 
     private void logServiceCall(String method, String params) {

@@ -20,7 +20,13 @@ public enum ErrorCode {
     ORDER_ALREADY_PAID(2004, "订单已支付"),
     ORDER_EXPIRED(2005, "订单已过期"),
 
-    // ==================== 新增改签相关错误码 ====================
+    // ==================== 【新增】往返票相关错误码 ====================
+    ROUND_TRIP_NOT_ENABLED(2012, "往返票功能未启用"),
+    RETURN_TRAIN_NOT_FOUND(2013, "返程车次不存在"),
+    RETURN_TICKET_NOT_AVAILABLE(2014, "返程车票不足"),
+    ROUND_TRIP_LOCK_FAILED(2015, "往返票锁定失败"),
+
+    // 改签相关错误码 (保持原样)
     CHANGE_NOT_ALLOWED(2006, "订单不允许改签"),
     CHANGE_TIME_EXPIRED(2007, "改签时间已过"),
     TARGET_TRAIN_FULL(2008, "目标车次已满座"),

@@ -24,6 +24,14 @@ public class Order implements Serializable {
     // 【新增】具体的座位号信息，例如 "05车12A, 05车12B"
     private String seatLocation;
 
+    // =============== 【新增】往返票支持字段 ===============
+    private String trainId;                    // 主车次ID（方便查询）
+    private String seatType;                   // 主座位类型（方便查询）
+    private boolean roundTrip = false;           // 是否往返票
+    private String returnTrainId;                // 返程车次ID（如果为往返票）
+    private String returnSeatType;               // 返程座位类型
+    private String returnSeatLocation;           // 返程座位位置
+
     public Order() {
         this.createTime = LocalDateTime.now();
         this.status = OrderStatus.READY;
@@ -34,6 +42,16 @@ public class Order implements Serializable {
         this.orderId = orderId;
         this.terminalId = terminalId;
         this.request = request;
+
+        this.trainId = request.getTrainId();
+        this.roundTrip = request.isRoundTrip();
+        this.seatType = request.getSeatType();
+
+        if (request.isRoundTrip()) {
+            this.returnTrainId = request.getReturnTrainId();
+            this.returnSeatType = request.getEffectiveReturnSeatType();
+        }
+
         calculateTotalAmount();
     }
 
@@ -50,8 +68,18 @@ public class Order implements Serializable {
     public PurchaseRequest getRequest() { return request; }
     public void setRequest(PurchaseRequest request) {
         this.request = request;
-        calculateTotalAmount();
+        // 更新相关字段
+        if (request != null) {
+            this.trainId = request.getTrainId();
+            this.roundTrip = request.isRoundTrip();
+            this.seatType = request.getSeatType();
+            if (request.isRoundTrip()) {
+                this.returnTrainId = request.getReturnTrainId();
+                this.returnSeatType = request.getEffectiveReturnSeatType();
+            }
+        }
     }
+
 
     public OrderStatus getStatus() { return status; }
     public void setStatus(OrderStatus status) { this.status = status; }
@@ -143,5 +171,36 @@ public class Order implements Serializable {
                 orderId, status,
                 request != null ? request.getTrainId() : "null",
                 seatLocation);
+    }
+
+    // =============== 【新增】往返票相关方法 ===============
+    public String getTrainId() { return trainId; }
+    public void setTrainId(String trainId) { this.trainId = trainId; }
+
+    public String getSeatType() { return seatType; }
+    public void setSeatType(String seatType) { this.seatType = seatType; }
+
+    public boolean isRoundTrip() { return roundTrip; }
+    public void setRoundTrip(boolean roundTrip) { this.roundTrip = roundTrip; }
+
+    public String getReturnTrainId() { return returnTrainId; }
+    public void setReturnTrainId(String returnTrainId) { this.returnTrainId = returnTrainId; }
+
+    public String getReturnSeatType() { return returnSeatType; }
+    public void setReturnSeatType(String returnSeatType) { this.returnSeatType = returnSeatType; }
+
+    public String getReturnSeatLocation() { return returnSeatLocation; }
+    public void setReturnSeatLocation(String returnSeatLocation) { this.returnSeatLocation = returnSeatLocation; }
+
+    /**
+     * 获取完整的往返票信息
+     */
+    public String getFullTripInfo() {
+        if (!roundTrip) {
+            return "单程票: " + request.getTrainId() + "次 " + seatLocation;
+        } else {
+            return "往返票: " + request.getTrainId() + "次 → " + returnTrainId + "次 | " +
+                    seatLocation + " → " + returnSeatLocation;
+        }
     }
 }
