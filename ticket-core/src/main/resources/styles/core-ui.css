@@ -1,0 +1,164 @@
+/* 根节点样式 */
+.root {
+    -fx-font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    -fx-font-size: 14px;
+}
+
+/* 表格样式 */
+.table-view {
+    -fx-border-color: #bdc3c7;
+    -fx-border-radius: 3px;
+}
+
+.table-view .column-header {
+    -fx-background-color: #3498db;
+    -fx-text-fill: white;
+    -fx-font-weight: bold;
+}
+
+.table-view .table-row-cell:even {
+    -fx-background-color: #f8f9fa;
+}
+
+.table-view .table-row-cell:odd {
+    -fx-background-color: white;
+}
+
+.table-view .table-row-cell:selected {
+    -fx-background-color: #3498db;
+    -fx-text-fill: white;
+}
+
+/* 按钮样式 */
+.button {
+    -fx-background-radius: 5px;
+    -fx-border-radius: 5px;
+    -fx-padding: 8px 16px;
+    -fx-cursor: hand;
+}
+
+.button:hover {
+    -fx-opacity: 0.9;
+}
+
+/* 图表样式 */
+.chart {
+    -fx-background-color: transparent;
+}
+
+.chart-pie-label {
+    -fx-font-size: 10px;
+}
+
+/* 卡片阴影效果 */
+.card {
+    -fx-effect: dropshadow(three-pass-box, rgba(0,0,0,0.1), 10, 0, 0, 0);
+}
+
+/* 进度指示器 */
+.progress-indicator {
+    -fx-progress-color: #3498db;
+}
+
+/* 文本字段样式 */
+.text-field {
+    -fx-border-color: #bdc3c7;
+    -fx-border-radius: 3px;
+    -fx-padding: 5px;
+}
+
+.text-field:focused {
+    -fx-border-color: #3498db;
+}
+
+/* 组合框样式 */
+.combo-box {
+    -fx-border-color: #bdc3c7;
+    -fx-border-radius: 3px;
+}
+
+/* 列表视图样式 */
+.list-view {
+    -fx-border-color: #bdc3c7;
+    -fx-border-radius: 3px;
+}
+
+.list-cell:even {
+    -fx-background-color: #f8f9fa;
+}
+
+.list-cell:odd {
+    -fx-background-color: white;
+}
+
+/* 滚动条样式 */
+.scroll-bar:horizontal,
+.scroll-bar:vertical {
+    -fx-background-color: transparent;
+}
+
+.scroll-bar:horizontal .track,
+.scroll-bar:vertical .track {
+    -fx-background-color: #ecf0f1;
+    -fx-border-color: transparent;
+    -fx-background-radius: 0;
+}
+
+.scroll-bar:horizontal .thumb,
+.scroll-bar:vertical .thumb {
+    -fx-background-color: #bdc3c7;
+    -fx-background-radius: 5px;
+}
+
+.scroll-bar:horizontal .thumb:hover,
+.scroll-bar:vertical .thumb:hover {
+    -fx-background-color: #95a5a6;
+}
+
+/* 标签样式 */
+.label {
+    -fx-text-fill: #2c3e50;
+}
+
+.label.title {
+    -fx-font-size: 18px;
+    -fx-font-weight: bold;
+}
+
+.label.subtitle {
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+}
+
+/* 状态颜色 */
+.status-running {
+    -fx-text-fill: #2ecc71;
+    -fx-font-weight: bold;
+}
+
+.status-stopped {
+    -fx-text-fill: #e74c3c;
+    -fx-font-weight: bold;
+}
+
+.status-warning {
+    -fx-text-fill: #f39c12;
+    -fx-font-weight: bold;
+}
+
+/* 统计卡片颜色 */
+.stat-card-primary {
+    -fx-border-color: #3498db;
+}
+
+.stat-card-success {
+    -fx-border-color: #2ecc71;
+}
+
+.stat-card-warning {
+    -fx-border-color: #f39c12;
+}
+
+.stat-card-danger {
+    -fx-border-color: #e74c3c;
+}

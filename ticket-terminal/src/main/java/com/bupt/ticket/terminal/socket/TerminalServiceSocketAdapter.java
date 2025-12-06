@@ -1,375 +1,343 @@
 package com.bupt.ticket.terminal.socket;
 
-import com.bupt.ticket.common.models.*;
-import com.bupt.ticket.common.constants.MessageType;
-import com.bupt.ticket.common.constants.OrderStatus;
+import com.bupt.ticket.common.config.NetworkConfig;
+import com.bupt.ticket.common.models.SocketMessage;
 import com.bupt.ticket.common.utils.JsonUtils;
-import com.bupt.ticket.terminal.config.TerminalConfig;
 
 import java.io.*;
 import java.net.Socket;
-import java.time.LocalDateTime;
-import java.util.*;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
-/**
- * Socket通信适配器 - 修复Mock模式
- */
 public class TerminalServiceSocketAdapter {
-    private String host;
-    private int port;
-    private Map<String, Order> mockOrders; // Mock订单存储
-    private Map<String, Train> mockTrains; // Mock车次存储
+
+    // ==================== 长连接配置 ====================
+    private Socket socket;
+    private PrintWriter out;
+    private BufferedReader in;
+
+    private final String host;
+    private final int port;
+
+    // 动态超时设置（长连接优化）
+    private static final int INITIAL_TIMEOUT_MS = 5000;
+    private static final int MIN_TIMEOUT_MS = 1000;
+    private static final int MAX_TIMEOUT_MS = 10000;
+    private static final int MAX_RETRIES = 2;
+    private static final int KEEPALIVE_IDLE_TIME = 30; // 30秒空闲时间
+
+    // 连接统计和健康监控
+    private final AtomicInteger successCount = new AtomicInteger(0);
+    private final AtomicInteger failureCount = new AtomicInteger(0);
+    private volatile Instant lastSuccessTime = Instant.now();
+    private volatile Instant lastFailureTime;
+    private volatile int currentTimeout = INITIAL_TIMEOUT_MS;
+    private volatile long lastActivityTime = System.currentTimeMillis();
+
+    // 长连接专用锁，避免并发使用
+    private final Object connectionLock = new Object();
+    private volatile boolean connectionHealthy = false;
+
+    // 虚拟线程执行器（JDK 21特性）
+    private static final ExecutorService virtualThreadExecutor =
+            Executors.newThreadPerTaskExecutor(Thread.ofVirtual().factory());
 
     public TerminalServiceSocketAdapter() {
-        this.host = TerminalConfig.getCoreServerHost();
-        this.port = TerminalConfig.getCoreServerPort();
-        this.mockOrders = new HashMap<>();
-        this.mockTrains = new HashMap<>();
-        initializeMockData();
+        this.host = NetworkConfig.getCoreServerHost();
+        this.port = NetworkConfig.getCoreServerPort();
+        initializeConnection(); // 启动时就建立长连接
     }
 
-    /**
-     * 初始化Mock数据
-     */
-    private void initializeMockData() {
-        // 初始化Mock车次数据
-        List<Train> trains = createMockTrains();
-        for (Train train : trains) {
-            mockTrains.put(train.getTrainId(), train);
-        }
-    }
-
-    public SocketMessage sendRequest(SocketMessage request) throws IOException {
-        // Mock模式直接返回成功
-        if (TerminalConfig.useMockMode()) {
-            return createMockResponse(request);
-        }
-
-        // 真实Socket通信
-        try (Socket socket = new Socket(host, port);
-             PrintWriter out = new PrintWriter(socket.getOutputStream(), true);
-             BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()))) {
-
-            socket.setSoTimeout(5000); // 5秒超时
-
-            // 发送请求
-            String requestJson = JsonUtils.toJson(request);
-            out.println(requestJson);
-
-            // 接收响应
-            String responseJson = in.readLine();
-            if (responseJson == null) {
-                throw new IOException("服务器无响应");
-            }
-
-            return JsonUtils.fromJson(responseJson, SocketMessage.class);
-        }
-    }
-
-    /**
-     * 创建Mock响应 - 修复版本，支持状态更新
-     */
-    private SocketMessage createMockResponse(SocketMessage request) {
+    // ==================== 长连接初始化 ====================
+    private void initializeConnection() {
+        System.out.println("🔗 初始化长连接...");
         try {
-            System.out.println("🎯 收到Mock请求 - 类型: " + request.getType() + ", 来源: " + request.getSource());
+            connect();
+            connectionHealthy = true;
+            System.out.println("✅ 长连接建立成功: " + host + ":" + port);
 
-            Object responseData = null;
-
-            switch (request.getType()) {
-                case TERMINAL_REGISTER:
-                    responseData = true;
-                    break;
-
-                case QUERY_TRAIN_LIST:
-                case QUERY_TRAINS_BY_DATE:
-                    responseData = new ArrayList<>(mockTrains.values());
-                    break;
-
-                case LOCK_TICKET_REQUEST:
-                    responseData = createMockLockResult(request);
-                    break;
-
-                case CONFIRM_PURCHASE:
-                    System.out.println("💰 处理Mock支付确认请求");
-                    responseData = processMockPayment(request);
-                    break;
-
-                case QUERY_ORDER_STATUS:
-                    responseData = getMockOrderStatus(request);
-                    break;
-
-                case QUERY_ORDERS_BY_TERMINAL:
-                    responseData = getMockOrdersByTerminal(request);
-                    break;
-
-                case CANCEL_ORDER:
-                    responseData = processMockCancel(request);
-                    break;
-
-                case HEARTBEAT:
-                    responseData = true;
-                    break;
-
-                case TERMINAL_UNREGISTER:
-                    responseData = true;
-                    break;
-
-                default:
-                    responseData = "Mock Response for: " + request.getType();
-            }
-
-            System.out.println("🔧 Mock响应 - 类型: " + request.getType() + ", 数据: " + responseData);
-            return request.createResponse(responseData);
-
-        } catch (Exception e) {
-            System.err.println("❌ Mock响应创建失败: " + e.getMessage());
-            e.printStackTrace();
-            return request.createErrorResponse("Mock处理失败: " + e.getMessage());
+            // 启动连接健康监控（后台线程）
+            startConnectionMonitor();
+        } catch (IOException e) {
+            System.err.println("❌ 长连接初始化失败: " + e.getMessage());
+            connectionHealthy = false;
         }
     }
 
-    /**
-     * 创建Mock车次数据
-     */
-    private List<Train> createMockTrains() {
-        List<Train> trains = new ArrayList<>();
+    // ==================== 核心请求方法（长连接优化） ====================
+    public SocketMessage sendRequest(SocketMessage request) throws Exception {
+        lastActivityTime = System.currentTimeMillis();
+        int retry = 0;
+        Exception lastException = null;
 
-        // 创建几个模拟车次
-        Train train1 = new Train("G101", "北京", "上海");
-        train1.setTrainName("京沪高铁");
-        train1.setDepartureTime("08:00");
-        train1.setArrivalTime("12:30");
-        train1.setBasePrice(553.0);
-        Map<String, Integer> seats1 = new HashMap<>();
-        seats1.put("二等座", 50);
-        seats1.put("一等座", 20);
-        seats1.put("商务座", 5);
-        train1.setSeatInventory(seats1);
-        trains.add(train1);
+        while (retry <= MAX_RETRIES) {
+            synchronized (connectionLock) {
+                try {
+                    // 1. 确保连接健康（长连接无需每次都创建）
+                    if (!isConnectionHealthy()) {
+                        if (!reconnect()) {
+                            throw new SocketException("连接不可用且重连失败");
+                        }
+                    }
 
-        Train train2 = new Train("G201", "北京", "广州");
-        train2.setTrainName("京广高铁");
-        train2.setDepartureTime("09:30");
-        train2.setArrivalTime("17:45");
-        train2.setBasePrice(862.0);
-        Map<String, Integer> seats2 = new HashMap<>();
-        seats2.put("二等座", 40);
-        seats2.put("一等座", 15);
-        seats2.put("商务座", 3);
-        train2.setSeatInventory(seats2);
-        trains.add(train2);
+                    // 2. 设置动态超时
+                    socket.setSoTimeout(calculateDynamicTimeout(retry));
 
-        Train train3 = new Train("D301", "上海", "南京");
-        train3.setTrainName("沪宁动车");
-        train3.setDepartureTime("14:20");
-        train3.setArrivalTime("15:45");
-        train3.setBasePrice(139.5);
-        Map<String, Integer> seats3 = new HashMap<>();
-        seats3.put("二等座", 100);
-        seats3.put("一等座", 30);
-        train3.setSeatInventory(seats3);
-        trains.add(train3);
+                    // 3. 发送请求（使用虚拟线程避免阻塞）
+                    CompletableFuture<String> sendFuture = CompletableFuture.supplyAsync(() -> {
+                        try {
+                            String jsonRequest = JsonUtils.toJson(request);
+                            out.println(jsonRequest);
+                            return in.readLine();
+                        } catch (IOException e) {
+                            throw new CompletionException(e);
+                        }
+                    }, virtualThreadExecutor);
 
-        return trains;
-    }
+                    // 4. 带超时控制的响应获取
+                    String jsonResponse;
+                    try {
+                        int timeout = calculateDynamicTimeout(retry);
+                        jsonResponse = sendFuture.get(timeout, TimeUnit.MILLISECONDS);
+                    } catch (TimeoutException e) {
+                        sendFuture.cancel(true);
+                        throw new SocketTimeoutException("请求超时 (" + currentTimeout + "ms)");
+                    }
 
-    /**
-     * 创建Mock锁票结果
-     */
-    private LockResult createMockLockResult(SocketMessage request) {
-        try {
-            PurchaseRequest purchaseRequest = (PurchaseRequest) request.getData();
-            String orderId = "MOCK_ORDER_" + System.currentTimeMillis(); // 使用更明确的订单号格式
+                    if (jsonResponse == null) {
+                        throw new SocketException("连接被服务端关闭");
+                    }
 
-            // 创建订单并保存
-            Order order = new Order(orderId, purchaseRequest.getTerminalId(), purchaseRequest);
-            order.setStatus(OrderStatus.PENDING_PAYMENT);
-            order.setLockTimeout(LocalDateTime.now().plusMinutes(15)); // 15分钟支付时间
-            mockOrders.put(orderId, order);
+                    // 5. 成功处理
+                    recordSuccess();
+                    adjustTimeout(true);
 
-            System.out.println("✅ Mock锁票成功 - 订单ID: " + orderId);
+                    return JsonUtils.fromJson(jsonResponse, SocketMessage.class);
 
-            LockResult lockResult = LockResult.success(orderId, "锁票成功", 900); // 15分钟 = 900秒
-            System.out.println("🔍 LockResult内容: " +
-                    "success=" + lockResult.isSuccess() +
-                    ", orderId=" + lockResult.getOrderId() +
-                    ", duration=" + lockResult.getLockDuration());
+                } catch (SocketTimeoutException e) {
+                    System.err.println("⏰ 请求超时 (尝试 " + (retry + 1) + "/" + (MAX_RETRIES + 1) + ")");
+                    lastException = e;
+                    recordFailure();
 
-            return lockResult;
+                } catch (IOException e) {
+                    System.err.println("⚠️ 网络错误: " + e.getMessage());
+                    lastException = e;
+                    recordFailure();
+                    markConnectionUnhealthy(); // 标记连接不健康
+                }
+            }
 
-        } catch (Exception e) {
-            System.err.println("❌ Mock锁票失败: " + e.getMessage());
-            return LockResult.failure("锁票失败: " + e.getMessage(), "MOCK_ERROR");
+            retry++;
+            if (retry <= MAX_RETRIES) {
+                // 指数退避等待
+                int waitTime = (int) Math.pow(2, retry) * 100;
+                System.out.println("⏳ 等待 " + waitTime + "ms 后重试...");
+                try { Thread.sleep(waitTime); } catch (InterruptedException ignored) {}
+            }
         }
+
+        throw lastException != null ? lastException : new Exception("请求失败");
     }
 
-    /**
-     * 处理Mock支付 - 修复版本
-     */
-    private boolean processMockPayment(SocketMessage request) {
+    // ==================== 长连接健康管理 ====================
+    private boolean isConnectionHealthy() {
+        if (!connectionHealthy) return false;
+
+        // 检查socket状态
+        if (socket == null || socket.isClosed() || !socket.isConnected()) {
+            return false;
+        }
+
+        // 检查空闲时间（超过30秒无活动）
+        long idleTime = System.currentTimeMillis() - lastActivityTime;
+        if (idleTime > KEEPALIVE_IDLE_TIME * 1000) {
+            System.out.println("⚠️ 连接空闲 " + idleTime/1000 + " 秒，进行健康检查...");
+            return testConnectionHealth();
+        }
+
+        return true;
+    }
+
+    private boolean testConnectionHealth() {
         try {
-            @SuppressWarnings("unchecked")
-            Map<String, String> paymentData = (Map<String, String>) request.getData();
-            String orderId = paymentData.get("orderId");
-
-            System.out.println("💰 Mock支付处理开始 - 订单ID: " + orderId);
-
-            Order order = mockOrders.get(orderId);
-            if (order == null) {
-                System.err.println("❌ Mock支付失败 - 订单不存在: " + orderId);
-                return false;
-            }
-
-            // 检查订单状态是否允许支付
-            if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
-                System.err.println("❌ Mock支付失败 - 订单状态不允许支付: " + orderId + ", 状态: " + order.getStatus());
-                return false;
-            }
-
-            // 检查是否已超时
-            if (order.isLockExpired()) {
-                System.err.println("❌ Mock支付失败 - 订单已超时: " + orderId);
-                order.setStatus(OrderStatus.TIMEOUT);
-                return false;
-            }
-
-            // 更新订单状态为已支付
-            order.setStatus(OrderStatus.PAID);
-            order.setPayTime(LocalDateTime.now());
-            order.setPaymentId("MOCK_PAY_" + System.currentTimeMillis());
-
-            // 更新车票库存
-            updateSeatInventory(order);
-
-            System.out.println("✅ Mock支付成功 - 订单ID: " + orderId +
-                    ", 状态: " + order.getStatus() +
-                    ", 支付时间: " + order.getPayTime());
-
-            // 确保状态已保存
-            mockOrders.put(orderId, order);
+            // 发送一个简单的测试消息（0xFF紧急数据）
+            socket.sendUrgentData(0xFF);
             return true;
-
-        } catch (Exception e) {
-            System.err.println("❌ Mock支付处理失败: " + e.getMessage());
-            e.printStackTrace();
+        } catch (IOException e) {
+            System.err.println("🩺 连接健康检查失败: " + e.getMessage());
             return false;
         }
     }
 
-    /**
-     * 更新车票库存
-     */
-    private void updateSeatInventory(Order order) {
-        try {
-            PurchaseRequest request = order.getRequest();
-            Train train = mockTrains.get(request.getTrainId());
+    private void markConnectionUnhealthy() {
+        connectionHealthy = false;
+        closeSocket();
+    }
 
-            if (train != null) {
-                Map<String, Integer> seatInventory = train.getSeatInventory();
-                String seatType = request.getSeatType();
-                int passengerCount = request.getPassengerCount();
+    private void startConnectionMonitor() {
+        Thread monitorThread = new Thread(() -> {
+            while (true) {
+                try {
+                    Thread.sleep(10000); // 每10秒检查一次
 
-                Integer currentStock = seatInventory.get(seatType);
-                if (currentStock != null && currentStock >= passengerCount) {
-                    seatInventory.put(seatType, currentStock - passengerCount);
-                    System.out.println("📊 更新库存 - 车次:" + train.getTrainId() +
-                            ", 席位:" + seatType +
-                            ", 减少:" + passengerCount +
-                            ", 剩余:" + seatInventory.get(seatType));
+                    synchronized (connectionLock) {
+                        if (!isConnectionHealthy()) {
+                            System.out.println("🔄 连接监控发现连接不健康，尝试恢复...");
+                            reconnect();
+                        }
+
+                        // 计算并显示连接健康度
+                        double healthScore = calculateHealthScore();
+                        if (healthScore < 0.5) {
+                            System.out.println("⚠️ 连接健康度较低: " + String.format("%.1f%%", healthScore * 100));
+                        }
+                    }
+
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
                 }
             }
-        } catch (Exception e) {
-            System.err.println("⚠️ 更新库存失败: " + e.getMessage());
-        }
+        });
+
+        monitorThread.setDaemon(true);
+        monitorThread.setName("Long-Connection-Monitor");
+        monitorThread.start();
+        System.out.println("📊 长连接监控线程已启动");
     }
 
-    /**
-     * 获取Mock订单状态
-     */
-    private Order getMockOrderStatus(SocketMessage request) {
-        try {
-            @SuppressWarnings("unchecked")
-            Map<String, String> queryData = (Map<String, String>) request.getData();
-            String orderId = queryData.get("orderId");
+    // ==================== 连接管理方法 ====================
+    private void connect() throws IOException {
+        closeSocket(); // 确保先关闭旧连接
 
-            Order order = mockOrders.get(orderId);
-            if (order == null) {
-                System.err.println("❌ Mock查询订单失败 - 订单不存在: " + orderId);
-                // 返回一个默认的未找到订单
-                return createNotFoundOrder(orderId);
-            }
+        socket = new Socket(host, port);
+        socket.setTcpNoDelay(true); // 禁用Nagle算法
+        socket.setSoTimeout(currentTimeout);
+        socket.setKeepAlive(true); // 启用TCP KeepAlive
 
-            System.out.println("🔍 Mock查询订单 - 订单ID: " + orderId + ", 状态: " + order.getStatus());
-            return order;
+        out = new PrintWriter(
+                new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8),
+                true
+        );
+        in = new BufferedReader(
+                new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8)
+        );
 
-        } catch (Exception e) {
-            System.err.println("❌ Mock查询订单失败: " + e.getMessage());
-            return createNotFoundOrder("UNKNOWN");
-        }
+        connectionHealthy = true;
+        resetStatistics(); // 重置统计信息
+        System.out.println("🔗 长连接已建立: " + host + ":" + port);
     }
 
-    /**
-     * 获取终端的所有Mock订单
-     */
-    private List<Order> getMockOrdersByTerminal(SocketMessage request) {
+    public synchronized boolean reconnect() {
+        System.out.println("🔄 尝试重新建立长连接...");
         try {
-            @SuppressWarnings("unchecked")
-            Map<String, String> queryData = (Map<String, String>) request.getData();
-            String terminalId = queryData.get("terminalId");
-
-            List<Order> terminalOrders = new ArrayList<>();
-            for (Order order : mockOrders.values()) {
-                if (terminalId.equals(order.getTerminalId())) {
-                    terminalOrders.add(order);
-                }
-            }
-
-            System.out.println("🔍 Mock查询终端订单 - 终端: " + terminalId + ", 数量: " + terminalOrders.size());
-            return terminalOrders;
-
-        } catch (Exception e) {
-            System.err.println("❌ Mock查询终端订单失败: " + e.getMessage());
-            return new ArrayList<>();
-        }
-    }
-
-    /**
-     * 处理Mock取消订单
-     */
-    private boolean processMockCancel(SocketMessage request) {
-        try {
-            @SuppressWarnings("unchecked")
-            Map<String, String> cancelData = (Map<String, String>) request.getData();
-            String orderId = cancelData.get("orderId");
-
-            Order order = mockOrders.get(orderId);
-            if (order == null) {
-                System.err.println("❌ Mock取消订单失败 - 订单不存在: " + orderId);
-                return false;
-            }
-
-            if (order.canBeCancelled()) {
-                order.setStatus(OrderStatus.CANCELLED);
-                System.out.println("✅ Mock取消订单成功 - 订单ID: " + orderId);
-                return true;
-            } else {
-                System.err.println("❌ Mock取消订单失败 - 订单不可取消: " + orderId + ", 状态: " + order.getStatus());
-                return false;
-            }
-
-        } catch (Exception e) {
-            System.err.println("❌ Mock取消订单处理失败: " + e.getMessage());
+            closeSocket();
+            connect();
+            return true;
+        } catch (IOException e) {
+            System.err.println("❌ 重连失败: " + e.getMessage());
             return false;
         }
     }
 
-    /**
-     * 创建未找到的订单
-     */
-    private Order createNotFoundOrder(String orderId) {
-        Order notFoundOrder = new Order();
-        notFoundOrder.setOrderId(orderId);
-        notFoundOrder.setStatus(OrderStatus.CANCELLED);
-        return notFoundOrder;
+    private void closeSocket() {
+        try {
+            if (in != null) in.close();
+            if (out != null) out.close();
+            if (socket != null) socket.close();
+        } catch (IOException e) {
+            // ignore
+        } finally {
+            in = null;
+            out = null;
+            socket = null;
+            connectionHealthy = false;
+        }
+    }
+
+    // ==================== 智能超时调整 ====================
+    private int calculateDynamicTimeout(int retryCount) {
+        // 指数退避：基础超时 * 2^重试次数，但不超过最大值
+        int calculated = INITIAL_TIMEOUT_MS * (int) Math.pow(2, retryCount);
+        return Math.min(Math.max(calculated, MIN_TIMEOUT_MS), MAX_TIMEOUT_MS);
+    }
+
+    private void adjustTimeout(boolean success) {
+        if (success) {
+            // 成功：适当减少超时时间（最低不小于最小值）
+            currentTimeout = Math.max((int)(currentTimeout * 0.9), MIN_TIMEOUT_MS);
+        } else {
+            // 失败：适当增加超时时间（最高不超过最大值）
+            currentTimeout = Math.min((int)(currentTimeout * 1.5), MAX_TIMEOUT_MS);
+        }
+    }
+
+    // ==================== 健康度计算 ====================
+    private void recordSuccess() {
+        successCount.incrementAndGet();
+        lastSuccessTime = Instant.now();
+    }
+
+    private void recordFailure() {
+        failureCount.incrementAndGet();
+        lastFailureTime = Instant.now();
+    }
+
+    private void resetStatistics() {
+        successCount.set(0);
+        failureCount.set(0);
+        lastSuccessTime = Instant.now();
+        lastFailureTime = null;
+    }
+
+    private double calculateHealthScore() {
+        int total = successCount.get() + failureCount.get();
+        if (total == 0) return 1.0;
+
+        double successRate = (double) successCount.get() / total;
+
+        // 考虑最近失败的时间权重
+        if (lastFailureTime != null) {
+            long secondsSinceFailure = Duration.between(lastFailureTime, Instant.now()).getSeconds();
+            if (secondsSinceFailure < 30) { // 最近30秒内失败过
+                successRate *= 0.7;
+            } else if (secondsSinceFailure < 60) { // 最近1分钟内失败过
+                successRate *= 0.9;
+            }
+        }
+
+        return Math.max(0.0, Math.min(1.0, successRate));
+    }
+
+    // ==================== 公共方法 ====================
+    public synchronized void disconnect() {
+        System.out.println("🔌 关闭长连接...");
+        closeSocket();
+
+        // 关闭虚拟线程池
+        virtualThreadExecutor.shutdown();
+        try {
+            if (!virtualThreadExecutor.awaitTermination(3, TimeUnit.SECONDS)) {
+                virtualThreadExecutor.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            virtualThreadExecutor.shutdownNow();
+        }
+
+        System.out.println("✅ 长连接已关闭");
+    }
+
+    public double getConnectionHealthScore() {
+        return calculateHealthScore();
+    }
+
+    public int getCurrentTimeout() {
+        return currentTimeout;
     }
 }

@@ -27,12 +27,15 @@ public class SocketMessage implements Serializable {
         this();
         this.type = type;
         this.data = data;
+        // 设置默认的source和destination
+        this.source = "unknown";
+        this.destination = "unknown";
     }
 
     public SocketMessage(MessageType type, Object data, String source, String destination) {
         this(type, data);
-        this.source = source;
-        this.destination = destination;
+        this.source = source != null ? source : "unknown";
+        this.destination = destination != null ? destination : "unknown";
     }
 
     // Getter和Setter方法
@@ -71,6 +74,11 @@ public class SocketMessage implements Serializable {
         response.setRequestId(this.requestId);
         response.setSource(this.destination);
         response.setDestination(this.source);
+
+        // 添加调试信息
+        System.out.println("🔧 创建响应: " + this.type + " -> " + response.getType() +
+                " [源: " + response.getSource() + " -> 目标: " + response.getDestination() + "]");
+
         return response;
     }
 
@@ -85,7 +93,7 @@ public class SocketMessage implements Serializable {
 
     @Override
     public String toString() {
-        return String.format("SocketMessage{type=%s, requestId='%s', timestamp=%d}",
-                type, requestId, timestamp);
+        return String.format("SocketMessage{type=%s, source='%s', destination='%s', requestId='%s', timestamp=%d}",
+                type, source, destination, requestId, timestamp);
     }
 }

@@ -12,48 +12,33 @@ import java.time.LocalDateTime;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 客户端连接处理器
- * 每个客户端连接对应一个独立的ClientHandler实例
- * 负责消息接收、解析、路由和响应
- * - 管理单个客户端连接的完整生命周期
- * - 处理消息的接收、解析和响应
- * - 维护客户端状态和心跳检测
+ * 客户端连接处理器 - 长连接版本
  */
 public class ClientHandler implements Runnable {
     private final Socket clientSocket;
     private final TicketServiceSocketAdapter serviceAdapter;
-    private final TicketServer ticketServer;  // 新增：服务器引用
+    private final TicketServer ticketServer;
     private BufferedReader reader;
     private PrintWriter writer;
 
-    // 连接状态管理
     private final AtomicBoolean isConnected = new AtomicBoolean(false);
     private final AtomicBoolean isRunning = new AtomicBoolean(false);
 
-    // 客户端标识信息
     private String clientId;
-    private String clientType; // "terminal" 或 "source"
+    private String clientType;
     private LocalDateTime connectTime;
     private LocalDateTime lastHeartbeat;
 
-    /**
-     * 构造函数
-     */
     public ClientHandler(Socket clientSocket, TicketServiceSocketAdapter serviceAdapter, TicketServer ticketServer) {
         this.clientSocket = clientSocket;
         this.serviceAdapter = serviceAdapter;
-        this.ticketServer = ticketServer;  // 新增
+        this.ticketServer = ticketServer;
         this.connectTime = LocalDateTime.now();
     }
 
-    /**
-     * 主运行方法 - 处理客户端通信生命周期
-     */
     @Override
     public void run() {
-        if (!initializeConnection()) {
-            return;
-        }
+        if (!initializeConnection()) return;
 
         isRunning.set(true);
         System.out.println("🟢 开始处理客户端连接: " + getClientInfo());
@@ -62,11 +47,7 @@ public class ClientHandler implements Runnable {
             // 主消息处理循环，持续读取消息直到连接断开
             while (isRunning.get() && isConnected.get()) {
                 String messageJson = readMessage();
-                if (messageJson == null) {
-                    // 连接已关闭或读取超时
-                    break;
-                }
-
+                if (messageJson == null) break;
                 processMessage(messageJson);
             }
         } catch (Exception e) {
@@ -82,18 +63,13 @@ public class ClientHandler implements Runnable {
      */
     private boolean initializeConnection() {
         try {
-            // 设置Socket超时
             clientSocket.setSoTimeout(AppConfig.Socket.TIMEOUT_MS);
-
-            // 创建输入输出流
             reader = new BufferedReader(
                     new InputStreamReader(clientSocket.getInputStream(), "UTF-8"));
             writer = new PrintWriter(
                     new OutputStreamWriter(clientSocket.getOutputStream(), "UTF-8"), true);
-
             isConnected.set(true);
             return true;
-
         } catch (IOException e) {
             System.err.println("❌ 初始化客户端连接失败: " + e.getMessage());
             return false;
@@ -105,22 +81,19 @@ public class ClientHandler implements Runnable {
      */
     private String readMessage() {
         try {
-            // 读取一行JSON消息（阻塞式读取）
-            String messageJson = reader.readLine();
-            if (messageJson == null) {
-                // 客户端主动关闭连接
-                System.out.println("📭 客户端关闭连接: " + getClientInfo());
-                return null;
+            // 先检查是否有数据可读
+            if (reader.ready()) {
+                String messageJson = reader.readLine();
+                if (messageJson == null) {
+                    System.out.println("📭 客户端关闭连接: " + getClientInfo());
+                    return null;
+                }
+                updateLastActivity();
+                return messageJson;
             }
-
-            // 更新最后活动时间
-            updateLastActivity();
-
-            return messageJson;
-
+            return ""; // 没有数据，返回空字符串
         } catch (java.net.SocketTimeoutException e) {
-            // 读取超时是正常的，用于检查连接状态
-            return "";
+            return ""; // 超时正常，继续等待
         } catch (IOException e) {
             if (isRunning.get()) {
                 System.err.println("❌ 读取客户端消息失败: " + e.getMessage());
@@ -134,14 +107,29 @@ public class ClientHandler implements Runnable {
      */
     private void processMessage(String messageJson) {
         if (messageJson == null || messageJson.trim().isEmpty()) {
+            // 空消息或心跳间隔，直接返回
             return;
         }
 
         try {
-            // JSON反序列化
-            SocketMessage request = JsonUtils.fromJson(messageJson, SocketMessage.class);
+            System.out.println("📥 收到原始消息: " + messageJson); // 调试日志
+
+            SocketMessage request = JsonUtils.safeFromJson(messageJson, SocketMessage.class);
             if (request == null) {
+                System.err.println("❌ JSON反序列化失败，消息格式错误: " + messageJson);
                 sendErrorResponse("无效的消息格式");
+                return;
+            }
+
+            System.out.println("✅ 解析后消息: type=" + request.getType() +
+                    ", source=" + request.getSource());
+
+            // 心跳消息特殊处理
+            if (request.isHeartbeat()) {
+                SocketMessage heartbeatResponse = handleHeartbeat(request);
+                if (heartbeatResponse != null) {
+                    sendMessage(heartbeatResponse);
+                }
                 return;
             }
 
@@ -150,21 +138,13 @@ public class ClientHandler implements Runnable {
                 registerClient(request.getSource(), request.getType());
             }
 
-            // 记录消息流水
-            logMessage("接收", request);
-
-            // 心跳消息特殊处理
-            if (request.isHeartbeat()) {
-                handleHeartbeat(request);
-                return;
-            }
-
             // 路由到业务适配器处理
             SocketMessage response = serviceAdapter.handleMessage(request);
-
-            // 发送响应
             if (response != null) {
                 sendMessage(response);
+            } else {
+                // 确保总是有响应，即使是空响应
+                sendMessage(request.createResponse("OK"));
             }
 
         } catch (Exception e) {
@@ -177,15 +157,30 @@ public class ClientHandler implements Runnable {
     /**
      * 处理心跳消息
      */
-    private void handleHeartbeat(SocketMessage request) {
-        updateLastActivity();
+    private SocketMessage handleHeartbeat(SocketMessage request) {
+        try {
+            System.out.println("💓 收到心跳消息，来源: " + request.getSource());
 
-        // 回复心跳响应
-        SocketMessage heartbeatResponse = request.createResponse("pong");
-        heartbeatResponse.setType(MessageType.HEARTBEAT);
-        sendMessage(heartbeatResponse);
+            // 简化处理：直接返回成功响应
+            SocketMessage response = new SocketMessage(
+                    MessageType.HEARTBEAT,
+                    "OK",  // 固定响应内容
+                    "ticket-core",
+                    request.getSource()
+            );
 
-        System.out.println("💓 心跳检测: " + getClientInfo());
+            System.out.println("💓 心跳响应已创建");
+            return response;
+
+        } catch (Exception e) {
+            System.err.println("❌ 处理心跳消息异常: " + e.getMessage());
+            return new SocketMessage(
+                    MessageType.HEARTBEAT,
+                    "ERROR",
+                    "ticket-core",
+                    request.getSource()
+            );
+        }
     }
 
     /**
@@ -194,13 +189,20 @@ public class ClientHandler implements Runnable {
     private void registerClient(String source, MessageType messageType) {
         this.clientId = source;
 
-        // 根据消息类型判断客户端类型
-        if (messageType.name().startsWith("TERMINAL_")) {
+        if (messageType == MessageType.TERMINAL_REGISTER) {
+            this.clientType = "terminal";
+        } else if (messageType == MessageType.SOURCE_REGISTER) {
+            this.clientType = "source";
+        } else if (messageType.name().startsWith("TERMINAL_")) {
             this.clientType = "terminal";
         } else if (messageType.name().startsWith("SOURCE_")) {
             this.clientType = "source";
         } else {
             this.clientType = "unknown";
+        }
+
+        if (ticketServer != null && clientId != null) {
+            ticketServer.registerClientHandler(clientId, this);
         }
 
         System.out.println("📋 注册客户端: " + getClientInfo());
@@ -211,20 +213,25 @@ public class ClientHandler implements Runnable {
      */
     public boolean sendMessage(SocketMessage message) {
         if (!isConnected.get() || writer == null) {
+            System.out.println("❌ 发送消息失败：连接已关闭或writer为null");
             return false;
         }
 
         try {
             String messageJson = JsonUtils.toJson(message);
-            writer.println(messageJson);
+            System.out.println("📤 发送消息到客户端 " + clientId + ": " + message.getType() +
+                    ", 长度: " + messageJson.length());
 
-            // 记录发送流水
-            logMessage("发送", message);
+            // 关键修复：确保消息完整发送
+            writer.print(messageJson + "\n");
+            writer.flush();  // 强制立即发送
 
+            System.out.println("✅ 消息发送成功到客户端: " + clientId);
             return true;
 
         } catch (Exception e) {
             System.err.println("❌ 发送消息失败: " + e.getMessage());
+            e.printStackTrace();
             return false;
         }
     }
@@ -255,17 +262,9 @@ public class ClientHandler implements Runnable {
         isConnected.set(false);
 
         try {
-            if (reader != null) {
-                reader.close();
-                reader = null;
-            }
-            if (writer != null) {
-                writer.close();
-                writer = null;
-            }
-            if (clientSocket != null && !clientSocket.isClosed()) {
-                clientSocket.close();
-            }
+            if (reader != null) reader.close();
+            if (writer != null) writer.close();
+            if (clientSocket != null && !clientSocket.isClosed()) clientSocket.close();
 
             System.out.println("🔴 关闭客户端连接: " + getClientInfo());
 
@@ -279,39 +278,20 @@ public class ClientHandler implements Runnable {
         }
     }
 
-
-    /**
-     * 记录消息流水（调试用）
-     */
-    private void logMessage(String direction, SocketMessage message) {
-        if (com.bupt.ticket.core.config.CoreConfig.Development.LOG_MESSAGE_FLOW) {
-            System.out.println(String.format(
-                    "📨 %s [%s] %s -> %s: %s",
-                    direction,
-                    clientId != null ? clientId : "unknown",
-                    message.getSource() != null ? message.getSource() : "unknown",
-                    message.getDestination() != null ? message.getDestination() : "unknown",
-                    message.getType()
-            ));
-        }
-    }
-
     /**
      * 获取客户端信息
      */
     private String getClientInfo() {
         return String.format(
-                "ID:%s, Type:%s, Addr:%s:%d, Connected:%s",
+                "ID:%s, Type:%s, Addr:%s:%d",
                 clientId != null ? clientId : "unknown",
                 clientType != null ? clientType : "unknown",
                 clientSocket.getInetAddress().getHostAddress(),
-                clientSocket.getPort(),
-                connectTime.toString()
+                clientSocket.getPort()
         );
     }
 
     // ==================== 状态查询方法 ====================
-
     public boolean isConnected() {
         return isConnected.get() &&
                 !clientSocket.isClosed() &&
@@ -337,16 +317,5 @@ public class ClientHandler implements Runnable {
     public boolean isHeartbeatTimeout() {
         if (lastHeartbeat == null) return true;
         return LocalDateTime.now().minusSeconds(60).isAfter(lastHeartbeat);
-    }
-
-    /**
-     * 获取连接状态摘要
-     */
-    public String getStatusSummary() {
-        return String.format(
-                "ClientHandler[ID:%s, Type:%s, Connected:%s, Running:%s, LastActive:%s]",
-                clientId, clientType, isConnected.get(), isRunning.get(),
-                lastHeartbeat != null ? lastHeartbeat.toString() : "never"
-        );
     }
 }

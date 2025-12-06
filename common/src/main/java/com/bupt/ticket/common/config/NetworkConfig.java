@@ -12,7 +12,8 @@ public class NetworkConfig {
 
     // 获取当前运行模式
     public static RunMode getCurrentMode() {
-        String mode = System.getProperty("ticket.run.mode", "SINGLE_MACHINE");
+//        String mode = System.getProperty("ticket.run.mode", "SINGLE_MACHINE");
+        String mode = System.getProperty("ticket.run.mode", "MULTI_MACHINE");
         try {
             return RunMode.valueOf(mode.toUpperCase());
         } catch (IllegalArgumentException e) {
@@ -21,8 +22,17 @@ public class NetworkConfig {
     }
 
     // 获取核心服务器主机地址
+    // 增强现有的主机获取方法
     public static String getCoreServerHost() {
-        return System.getProperty("ticket.core.host", AppConfig.Socket.CORE_HOST);
+        String host = System.getProperty("ticket.core.host");
+        if (host != null) {
+            return host; // 优先使用系统属性
+        }
+        return AppConfig.Socket.DEFAULT_CORE_HOST; // 回退到默认值
+    }
+
+    public static String getServerBindAddress() {
+        return System.getProperty("ticket.server.bind.address", "0.0.0.0");
     }
 
     // 获取核心服务器端口
@@ -45,4 +55,36 @@ public class NetworkConfig {
         public static final int MOCK_RESPONSE_DELAY_MS = 1000; // Mock响应延迟
         public static final double MOCK_SUCCESS_RATE = 0.8;    // Mock成功率
     }
+
+        // 长连接配置
+        public static class LongConnection {
+            // 是否启用长连接（默认启用）
+            public static boolean isEnabled() {
+                return !"false".equalsIgnoreCase(
+                        System.getProperty("ticket.long.connection.enabled", "true")
+                );
+            }
+
+            // 心跳间隔（秒）
+            public static int getHeartbeatInterval() {
+                try {
+                    return Integer.parseInt(
+                            System.getProperty("ticket.long.connection.heartbeat", "10")
+                    );
+                } catch (NumberFormatException e) {
+                    return 10;
+                }
+            }
+
+            // 连接空闲超时（秒）
+            public static int getIdleTimeout() {
+                try {
+                    return Integer.parseInt(
+                            System.getProperty("ticket.long.connection.idle.timeout", "30")
+                    );
+                } catch (NumberFormatException e) {
+                    return 30;
+                }
+            }
+        }
 }

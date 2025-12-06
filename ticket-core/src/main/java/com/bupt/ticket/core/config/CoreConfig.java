@@ -120,4 +120,10 @@ public class CoreConfig {
             return false;
         }
     }
+
+    // 在CoreConfig.java中添加测试配置
+    public static class Testing {
+        public static final boolean ENABLE_TEST_LOGGING = true;
+        public static final int TEST_TIMEOUT_SECONDS = 30;
+    }
 }

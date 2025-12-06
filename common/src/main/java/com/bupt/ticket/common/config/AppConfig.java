@@ -8,7 +8,7 @@ public class AppConfig {
     // Socket通信配置
     public static class Socket {
         public static final int CORE_PORT = 8888;
-        public static final String CORE_HOST = "localhost";
+        public static final String DEFAULT_CORE_HOST = "localhost";
         public static final int TIMEOUT_MS = 5000;
         public static final int HEARTBEAT_INTERVAL = 30000; // 30秒心跳
     }
@@ -20,8 +20,11 @@ public class AppConfig {
         public static final int MAX_PASSENGERS = 5;            // 最大购票人数
         public static final int LOCK_TIMEOUT_SECONDS = 60;     // 1分钟锁票超时
         public static final int UI_REFRESH_INTERVAL = 3;       // 3秒UI刷新周期
-    }
 
+        // =============== 【新增】往返票配置 ===============
+        public static final int ROUND_TRIP_LOCK_TIMEOUT = 90;  // 往返票锁定时长90秒
+        public static final boolean ROUND_TRIP_ENABLED = true; // 是否启用往返票功能
+    }
 
     // 系统配置
     public static class System {

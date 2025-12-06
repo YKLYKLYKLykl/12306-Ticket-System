@@ -1,5 +1,6 @@
 package com.bupt.ticket.source.socket;
 
+import com.bupt.ticket.common.constants.MessageType;
 import com.bupt.ticket.common.models.SocketMessage;
 import com.bupt.ticket.common.config.AppConfig;
 import com.bupt.ticket.common.config.NetworkConfig;
@@ -24,6 +25,11 @@ public class SourceServiceSocketAdapter {
 
     public SourceServiceSocketAdapter(SourceService sourceService) {
         this.sourceService = sourceService;
+        this.running = false;
+        this.connectedToCore = false;
+    }
+
+    public SourceServiceSocketAdapter() {
         this.running = false;
         this.connectedToCore = false;
     }
@@ -56,10 +62,20 @@ public class SourceServiceSocketAdapter {
     }
 
     private void connectToCore() {
+        if (connectedToCore) {
+            System.out.println("⚠️ 已连接到核心系统，跳过重复连接");
+            return;
+        }
+
         new Thread(() -> {
             int retryCount = 0;
-            while (running && retryCount < SourceConfig.MAX_RETRY_COUNT) {
+            while (running) {
                 try {
+                    // 🔧 新增：再次检查，避免重复连接
+                    if (connectedToCore) {
+                        break;
+                    }
+
                     String host = NetworkConfig.getCoreServerHost();
                     int port = NetworkConfig.getCoreServerPort();
 
@@ -109,13 +125,14 @@ public class SourceServiceSocketAdapter {
     private void sendRegisterMessage() {
         try {
             SocketMessage registerMsg = new SocketMessage(
-                    com.bupt.ticket.common.constants.MessageType.TERMINAL_REGISTER,
+                    MessageType.SOURCE_REGISTER,  // ✅ 改为正确的注册类型
                     "SOURCE_SYSTEM",
                     "source-system",
                     "ticket-core"
             );
 
             sendMessage(registerMsg);
+            System.out.println("✅ 发送票源注册消息: " + MessageType.SOURCE_REGISTER);
         } catch (Exception e) {
             System.out.println("发送注册消息失败: " + e.getMessage());
         }
@@ -124,14 +141,32 @@ public class SourceServiceSocketAdapter {
     private void listenForMessages() {
         try {
             String line;
-            while (running && connectedToCore && (line = reader.readLine()) != null) {
-                processMessage(line);
+            while (running && connectedToCore) {
+                try {
+                    line = reader.readLine();
+                    if (line == null) {
+                        // 连接被对方关闭
+                        System.out.println("🔌 连接被核心系统关闭");
+                        break;
+                    }
+                    processMessage(line);
+                } catch (java.net.SocketTimeoutException e) {
+                    // 🔧 超时是正常的，继续循环等待
+                    // System.out.println("⏰ 读取超时，继续等待..."); // 可以注释掉减少日志
+                    continue;
+                }
             }
         } catch (IOException e) {
             System.out.println("读取消息失败: " + e.getMessage());
             this.connectedToCore = false;
         } finally {
             closeConnection();
+
+            // 🔧 如果还在运行状态但连接断开，尝试重连
+            if (running && !connectedToCore) {
+                System.out.println("🔄 连接断开，尝试重新连接...");
+                connectToCore();
+            }
         }
     }
 
@@ -139,6 +174,48 @@ public class SourceServiceSocketAdapter {
         try {
             SocketMessage message = JsonUtils.safeFromJson(messageJson, SocketMessage.class);
             if (message != null) {
+                System.out.println("📨 收到消息 - 类型: " + message.getType() + ", 数据: " + message.getData());
+
+                // 🔧 增强：处理SYNC_TRAIN_INFO响应（来自核心系统的同步确认）
+                if (message.getType() == MessageType.SYNC_TRAIN_INFO) {
+                    System.out.println("✅ 收到车次同步响应: " + message.getData());
+                    this.connectedToCore = true; // 保持连接状态
+                    return; // 直接返回，不交给sourceService处理
+                }
+
+                // 🔧 增强：处理HEARTBEAT消息
+                if (message.getType() == MessageType.HEARTBEAT) {
+                    // 判断是心跳请求还是心跳响应
+                    if ("PING".equals(message.getData())) {
+                        System.out.println("💓 收到心跳请求，发送响应");
+                        // 这是心跳请求，需要回复
+                        SocketMessage heartbeatResponse = message.createResponse("PONG");
+                        heartbeatResponse.setType(MessageType.HEARTBEAT);
+                        sendMessage(heartbeatResponse);
+                    } else if ("PONG".equals(message.getData())) {
+                        System.out.println("💓 收到心跳响应，连接正常");
+                        // 这是心跳响应，不需要回复，只需更新连接状态
+                        this.connectedToCore = true;
+                    } else {
+                        System.out.println("💓 收到心跳消息: " + message.getData());
+                    }
+                    return; // 心跳消息处理完毕，不交给业务层
+                }
+
+                // 🔧 新增：处理SOURCE_REGISTER响应（来自票务核心的注册确认）
+                if (message.getType() == MessageType.SOURCE_REGISTER) {
+                    System.out.println("✅ 收到票源注册响应: " + message.getData());
+                    this.connectedToCore = true; // 标记为已连接
+                    return; // 直接返回，不交给sourceService处理
+                }
+
+                // 🔧 新增：处理其他响应类型，避免当作请求处理
+                if (isResponseMessage(message.getType())) {
+                    System.out.println("📨 收到响应消息: " + message.getType() + " - " + message.getData());
+                    return; // 响应消息不交给业务层处理
+                }
+
+                // 原有的消息处理逻辑
                 SocketMessage response = sourceService.handleMessage(message);
 
                 if (response != null) {
@@ -148,6 +225,17 @@ public class SourceServiceSocketAdapter {
         } catch (Exception e) {
             System.out.println("处理消息失败: " + e.getMessage());
         }
+    }
+
+    // 🔧 新增：判断消息类型是否为响应
+    private boolean isResponseMessage(MessageType messageType) {
+        return messageType == MessageType.SOURCE_REGISTER ||
+                messageType == MessageType.LOCK_TICKET_RESPONSE ||
+                messageType == MessageType.REFUND_RESPONSE ||
+                messageType == MessageType.SYNC_TRAIN_INFO || // 🔧 新增：同步响应
+                messageType == MessageType.ADD_NEW_TRAIN ||   // 🔧 新增：新增车次响应
+                messageType == MessageType.QUERY_TRAIN_INVENTORY || // 🔧 新增：查询响应
+                messageType.name().endsWith("_RESPONSE");
     }
 
     public boolean sendMessage(SocketMessage message) {
@@ -172,13 +260,17 @@ public class SourceServiceSocketAdapter {
         heartbeatExecutor.scheduleAtFixedRate(() -> {
             if (running && connectedToCore && writer != null) {
                 try {
+                    // 🔧 修正：发送明确的心跳请求，不是响应
                     SocketMessage heartbeat = new SocketMessage(
-                            com.bupt.ticket.common.constants.MessageType.HEARTBEAT,
-                            "PING",
+                            MessageType.HEARTBEAT,
+                            "PING",  // 明确标记为心跳请求
                             "source-system",
                             "ticket-core"
                     );
-                    sendMessage(heartbeat);
+                    boolean sent = sendMessage(heartbeat);
+                    if (sent) {
+                        System.out.println("💓 发送心跳请求");
+                    }
                 } catch (Exception e) {
                     System.out.println("发送心跳失败: " + e.getMessage());
                     this.connectedToCore = false;
@@ -203,6 +295,31 @@ public class SourceServiceSocketAdapter {
     }
 
     public boolean isConnectedToCore() {
+        // 🔧 修复：不仅检查标记，还要检查实际连接状态
+        boolean actuallyConnected = connectedToCore &&
+                socket != null &&
+                !socket.isClosed() &&
+                socket.isConnected();
+
+        if (connectedToCore && !actuallyConnected) {
+            System.out.println("🔄 连接状态不一致，修正为: false");
+            connectedToCore = false;
+        }
+
         return connectedToCore;
+    }
+
+    public void setSourceService(SourceService sourceService) {
+        this.sourceService = sourceService;
+        System.out.println("✅ 设置 SourceService 依赖注入完成");
+    }
+
+    // 添加连接状态诊断方法
+    public void debugConnectionStatus() {
+        System.out.println("🔍 连接状态诊断 - " +
+                "connectedToCore: " + connectedToCore + ", " +
+                "socket: " + (socket != null) + ", " +
+                "writer: " + (writer != null) + ", " +
+                "running: " + running);
     }
 }
