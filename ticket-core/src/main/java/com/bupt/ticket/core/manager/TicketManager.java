@@ -1048,36 +1048,13 @@ public class TicketManager {
         System.out.println("💀 往返票死锁演示: " + goTrainId + " ↔ " + returnTrainId +
                 " | 线程: " + Thread.currentThread().getName());
 
-        // 根据线程ID决定锁定顺序（制造死锁）
-        // 1. 根据线程ID决定锁定顺序（简单暴力，确保死锁）
+        // 获取线程ID
         long threadId = Thread.currentThread().getId();
-        boolean lockGoFirst = (threadId % 2 == 1); // 奇数线程先锁去程
 
-        String firstTrainId, secondTrainId, firstType, secondType;
 
-        if (lockGoFirst) {
-            // 奇数线程：先锁去程，再锁返程
-            firstTrainId = goTrainId;
-            secondTrainId = returnTrainId;
-            firstType = "去程";
-            secondType = "返程";
-            System.out.println("🔒 线程" + threadId + " (奇数) 将按顺序锁定: " +
-                    firstType + "(" + firstTrainId + ") → " +
-                    secondType + "(" + secondTrainId + ")");
-        } else {
-            // 偶数线程：先锁返程，再锁去程（反向！）
-            firstTrainId = returnTrainId;
-            secondTrainId = goTrainId;
-            firstType = "返程";
-            secondType = "去程";
-            System.out.println("🔒 线程" + threadId + " (偶数) 将按反向顺序锁定: " +
-                    firstType + "(" + firstTrainId + ") → " +
-                    secondType + "(" + secondTrainId + ")");
-        }
-
-        // 2. 按确定顺序加锁
-        synchronized (getTrainLock(firstTrainId)) {
-            System.out.println("✅ 线程" + threadId + " 成功锁定" + firstType + "车次: " + firstTrainId);
+        // 2. 按往返顺序加锁
+        synchronized (getTrainLock(goTrainId)) {
+            System.out.println("✅ 线程" + threadId + " 成功锁定车次: " + goTrainId);
 
             try {
                 // 【关键】增加等待时间，让另一个线程有机会拿到另一个锁
@@ -1087,9 +1064,9 @@ public class TicketManager {
                 return LockResult.failure("演示中断", ErrorCode.SYSTEM_ERROR.name());
             }
 
-            System.out.println("⌛ 线程" + threadId + " 尝试锁定" + secondType + "车次: " + secondTrainId);
+            System.out.println("⌛ 线程" + threadId + " 尝试锁定车次: " + returnTrainId);
 
-            synchronized (getTrainLock(secondTrainId)) {
+            synchronized (getTrainLock(returnTrainId)) {
                 // 【死锁情况下，代码永远不会执行到这里】
                 System.out.println("❌❌❌ 线程" + threadId + " 成功锁定两个车次 - 死锁未发生！");
 

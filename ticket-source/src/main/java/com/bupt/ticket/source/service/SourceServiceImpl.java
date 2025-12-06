@@ -135,7 +135,7 @@ public class SourceServiceImpl implements SourceService {
         Train t1 = new Train("G1", "复兴号", "北京南", "上海虹桥", "09:00", "13:30", today, today, "高铁", 0);
         t1.setBasePrice(668.0);
         Map<String, Integer> inv1 = new HashMap<>();
-        inv1.put("二等座", 500);
+        inv1.put("二等座", 50);
         inv1.put("一等座", 100);
         inv1.put("商务座", 30); // ✅ 默认包含商务座
         t1.setSeatInventory(inv1);
