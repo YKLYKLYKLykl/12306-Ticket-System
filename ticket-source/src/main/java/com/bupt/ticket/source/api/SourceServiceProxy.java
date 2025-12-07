@@ -1,6 +1,7 @@
 package com.bupt.ticket.source.api;
 
 import com.bupt.ticket.common.models.Train;
+import com.bupt.ticket.common.models.SocketMessage;
 import com.bupt.ticket.source.service.SourceService;
 
 import java.util.List;
@@ -86,7 +87,7 @@ public class SourceServiceProxy implements SourceService {
     }
 
     @Override
-    public com.bupt.ticket.common.models.SocketMessage handleMessage(com.bupt.ticket.common.models.SocketMessage request) {
+    public SocketMessage handleMessage(SocketMessage request) {
         System.out.println("Proxy: 处理消息: " + request.getType());
         return realService.handleMessage(request);
     }
@@ -116,5 +117,20 @@ public class SourceServiceProxy implements SourceService {
     @Override
     public String getSystemStatus() {
         return realService.getSystemStatus();
+    }
+
+    // ==================== 以下为修复编译错误新增的方法 ====================
+
+    @Override
+    public void fetchRealTimeDataFromCore() {
+        System.out.println("Proxy: 向核心系统请求实时数据");
+        realService.fetchRealTimeDataFromCore();
+    }
+
+    @Override
+    public Train getRealTimeTrainData(String trainId) {
+        // 频繁调用可不打印日志，避免刷屏，或者保留以保持风格一致
+        // System.out.println("Proxy: 获取实时数据缓存: " + trainId);
+        return realService.getRealTimeTrainData(trainId);
     }
 }
