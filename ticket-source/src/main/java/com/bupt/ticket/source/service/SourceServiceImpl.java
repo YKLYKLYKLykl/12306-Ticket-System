@@ -15,15 +15,81 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public class SourceServiceImpl implements SourceService {
     private final Map<String, Train> trains;
+
+    // 核心实时数据（实际余票）
+    private final Map<String, Train> realTimeTrainCache;
     private boolean connectedToCore;
     private int syncedTrainCount;
     private SourceServiceSocketAdapter socketAdapter;
 
+    // 库存限制常量
+    private static final int MAX_SEAT_COUNT = 200;
+    private static final int MIN_SEAT_COUNT = 0;
+
     public SourceServiceImpl(SourceServiceSocketAdapter socketAdapter) {
         this.trains = new ConcurrentHashMap<>();
+        this.realTimeTrainCache = new ConcurrentHashMap<>();
         this.connectedToCore = false;
         this.syncedTrainCount = 0;
         this.socketAdapter = socketAdapter;
+    }
+
+    // ==================== 1. 实时数据同步接口实现 (补全部分) ====================
+
+    @Override
+    public void fetchRealTimeDataFromCore() {
+        if (socketAdapter == null || !socketAdapter.isConnectedToCore()) {
+            return;
+        }
+
+        try {
+            // 发送查询请求，响应将通过 handleMessage 异步处理
+            SocketMessage request = new SocketMessage(
+                    MessageType.QUERY_TRAIN_LIST,
+                    null,
+                    "source-system",
+                    "ticket-core"
+            );
+            socketAdapter.sendMessage(request);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    @Override
+    public Train getRealTimeTrainData(String trainId) {
+        return realTimeTrainCache.get(trainId);
+    }
+
+    @Override
+    public SocketMessage handleMessage(SocketMessage request) {
+        if (request == null) return null;
+
+        // 处理心跳响应
+        if (request.getType() == MessageType.HEARTBEAT) {
+            this.connectedToCore = true;
+            return request.createResponse("ACK");
+        }
+
+        // 处理实时车次列表响应 (更新缓存)
+        if (request.getType() == MessageType.QUERY_TRAIN_LIST) {
+            try {
+                String json = JsonUtils.toJson(request.getData());
+                List<Train> realTimeList = JsonUtils.safeFromJsonArray(json, Train.class);
+
+                if (realTimeList != null) {
+                    realTimeTrainCache.clear();
+                    for (Train t : realTimeList) {
+                        realTimeTrainCache.put(t.getTrainId(), t);
+                    }
+                }
+            } catch (Exception e) {
+                System.err.println("解析实时数据失败: " + e.getMessage());
+            }
+            return null;
+        }
+
+        return null;
     }
 
     // ==================== 库存管理核心修复 ====================
@@ -42,6 +108,13 @@ public class SourceServiceImpl implements SourceService {
             }
 
             int current = inventory.getOrDefault(seatType, 0);
+
+            // 数据限制检查
+            if (current + count > MAX_SEAT_COUNT) {
+                System.out.println("❌ 加票失败: 超过最大限制 " + MAX_SEAT_COUNT);
+                return false;
+            }
+
             inventory.put(seatType, current + count);
             updateTotalSeats(train);
         }
@@ -64,8 +137,10 @@ public class SourceServiceImpl implements SourceService {
             if (inventory == null) return false;
 
             int current = inventory.getOrDefault(seatType, 0);
-            if (current < count) {
-                System.out.println("❌ 减票失败: 余票不足 (" + current + " < " + count + ")");
+
+            // 数据限制检查
+            if (current - count < MIN_SEAT_COUNT) {
+                System.out.println("❌ 减票失败: 余票不足或低于 " + MIN_SEAT_COUNT);
                 return false;
             }
 
@@ -82,7 +157,13 @@ public class SourceServiceImpl implements SourceService {
     @Override
     public boolean setTicketsForTrain(String trainId, String seatType, int count) {
         Train train = trains.get(trainId);
-        if (train == null || count < 0) return false;
+        if (train == null) return false;
+
+        // 数据限制检查
+        if (count < MIN_SEAT_COUNT || count > MAX_SEAT_COUNT) {
+            System.out.println("❌ 设置失败: 数量必须在 " + MIN_SEAT_COUNT + " - " + MAX_SEAT_COUNT + " 之间");
+            return false;
+        }
 
         synchronized (train) {
             Map<String, Integer> inventory = train.getSeatInventory();
@@ -146,7 +227,7 @@ public class SourceServiceImpl implements SourceService {
         t2.setBasePrice(880.0);
         Map<String, Integer> inv2 = new HashMap<>();
         inv2.put("二等座", 100);
-        inv2.put("软卧", 200);
+        inv2.put("软卧", 100); // 注意：总和为200，符合限制
         t2.setSeatInventory(inv2);
         updateTotalSeats(t2);
 
@@ -163,6 +244,13 @@ public class SourceServiceImpl implements SourceService {
     @Override
     public boolean addNewTrain(Train train) {
         if (train == null || train.getTrainId() == null) return false;
+
+        // 新增车次时的总量限制检查
+        if (train.getTotalAvailableTickets() > MAX_SEAT_COUNT) {
+            System.out.println("❌ 新增失败: 总票数超过 " + MAX_SEAT_COUNT);
+            return false;
+        }
+
         trains.put(train.getTrainId(), train);
         syncTrainInfoToCore(train);
         return true;
@@ -215,5 +303,4 @@ public class SourceServiceImpl implements SourceService {
     @Override public int getSyncedTrainCount() { return 0; } // 简化
     @Override public String getSystemStatus() { return "Running"; }
     @Override public void saveCurrentData() {}
-    @Override public SocketMessage handleMessage(SocketMessage r) { return null; }
 }

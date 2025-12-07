@@ -37,4 +37,9 @@ public interface SourceService {
     boolean isConnectedToCore();
     int getSyncedTrainCount();
     String getSystemStatus();
+
+    // 【新增】实时数据支持
+    void fetchRealTimeDataFromCore(); // 向Core拉取最新数据
+    Train getRealTimeTrainData(String trainId); // 获取本地缓存的Core数据
+
 }

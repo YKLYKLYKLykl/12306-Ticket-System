@@ -171,4 +171,17 @@ public class MockSourceService implements SourceService {
         return String.format("Mock状态 - 车次数量: %d, 连接状态: %s",
                 mockTrains.size(), connected ? "已连接" : "未连接");
     }
+
+    // ==================== 新增接口实现 ====================
+
+    @Override
+    public void fetchRealTimeDataFromCore() {
+        System.out.println("Mock: 模拟获取实时数据 (不执行网络请求)");
+    }
+
+    @Override
+    public Train getRealTimeTrainData(String trainId) {
+        // 在Mock模式下，直接返回本地数据作为实时数据
+        return mockTrains.get(trainId);
+    }
 }
