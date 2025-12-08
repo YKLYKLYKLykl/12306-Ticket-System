@@ -4,6 +4,7 @@ import com.bupt.ticket.core.service.TicketService;
 import com.bupt.ticket.common.models.*;
 import com.bupt.ticket.common.constants.*;
 import com.bupt.ticket.common.exception.TicketSystemException;
+import com.bupt.ticket.core.socket.ClientHandler;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -209,6 +210,11 @@ public class MockTicketService implements TicketService {
     public String getServiceStatus() {
         return String.format("MOCK_SERVICE - Trains: %d, Orders: %d, ActiveLocks: %d",
                 trains.size(), orders.size(), activeLocks.size());
+    }
+
+    @Override
+    public List<ClientHandler> getConnectedClients() {
+        return List.of();
     }
 
     private void releaseLock(String orderId) {

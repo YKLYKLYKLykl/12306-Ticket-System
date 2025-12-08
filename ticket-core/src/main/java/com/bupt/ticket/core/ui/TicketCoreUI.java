@@ -59,7 +59,8 @@ public class TicketCoreUI extends Application {
     private ListView<String> logList;
 
     // 图表组件
-    private PieChart orderStatusChart;
+    private TableView<TerminalConnectionModel> terminalTable; // ✅ 新增
+    private ObservableList<TerminalConnectionModel> terminalData = FXCollections.observableArrayList(); // ✅ 新增数据源
 
     // 统计标签
     private Label trainStatValue;
@@ -186,6 +187,35 @@ public class TicketCoreUI extends Application {
     }
 
     /**
+     * 终端连接状态模型 (用于表格显示)
+     */
+    public static class TerminalConnectionModel {
+        private final String clientId;
+        private final String type;
+        private final String status;
+        private final String ipAddress;
+        private final String connectTime;
+        private final String lastHeartbeat;
+
+        public TerminalConnectionModel(String clientId, String type, String status, String ipAddress, String connectTime, String lastHeartbeat) {
+            this.clientId = clientId;
+            this.type = type;
+            this.status = status;
+            this.ipAddress = ipAddress;
+            this.connectTime = connectTime;
+            this.lastHeartbeat = lastHeartbeat;
+        }
+
+        // Getters for PropertyValueFactory
+        public String getClientId() { return clientId; }
+        public String getType() { return type; }
+        public String getStatus() { return status; }
+        public String getIpAddress() { return ipAddress; }
+        public String getConnectTime() { return connectTime; }
+        public String getLastHeartbeat() { return lastHeartbeat; }
+    }
+
+    /**
      * 创建系统状态指示器
      */
     private HBox createStatusIndicator() {
@@ -249,6 +279,57 @@ public class TicketCoreUI extends Application {
     }
 
     /**
+     * 创建终端连接状态表格
+     */
+    private TableView<TerminalConnectionModel> createTerminalTable() {
+        terminalTable = new TableView<>();
+        terminalTable.setItems(terminalData);
+        terminalTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY); // 列宽自适应
+
+        // 终端ID列
+        TableColumn<TerminalConnectionModel, String> idCol = new TableColumn<>("终端ID");
+        idCol.setCellValueFactory(new PropertyValueFactory<>("clientId"));
+
+        // 类型列
+        TableColumn<TerminalConnectionModel, String> typeCol = new TableColumn<>("类型");
+        typeCol.setCellValueFactory(new PropertyValueFactory<>("type"));
+
+        // 状态列
+        TableColumn<TerminalConnectionModel, String> statusCol = new TableColumn<>("状态");
+        statusCol.setCellValueFactory(new PropertyValueFactory<>("status"));
+        // 状态列颜色渲染
+        statusCol.setCellFactory(column -> new TableCell<>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) {
+                    setText(null);
+                    setStyle("");
+                } else {
+                    setText(item);
+                    if (item.equals("在线")) {
+                        setStyle("-fx-text-fill: green; -fx-font-weight: bold;");
+                    } else {
+                        setStyle("-fx-text-fill: red;");
+                    }
+                }
+            }
+        });
+
+        // IP地址列
+        TableColumn<TerminalConnectionModel, String> ipCol = new TableColumn<>("IP地址");
+        ipCol.setCellValueFactory(new PropertyValueFactory<>("ipAddress"));
+
+        // 心跳列
+        TableColumn<TerminalConnectionModel, String> heartbeatCol = new TableColumn<>("最后心跳");
+        heartbeatCol.setCellValueFactory(new PropertyValueFactory<>("lastHeartbeat"));
+
+        terminalTable.getColumns().addAll(idCol, typeCol, statusCol, ipCol, heartbeatCol);
+
+        return terminalTable;
+    }
+
+    /**
      * 创建顶部行：统计卡片 + 订单状态分布图
      */
     private HBox createTopRow() {
@@ -262,14 +343,16 @@ public class TicketCoreUI extends Application {
 //        statsContainer.setPrefHeight(180); // 🔧 限制统计卡片高度
         statsContainer.setAlignment(Pos.CENTER);
 
-        // 右侧：订单状态分布图
-        VBox chartContainer = createChartContainer("订单状态分布", createOrderStatusChart());
-        chartContainer.setPrefSize(600, 180); // 🔧 同时限制宽度和高度
+        // 右侧：终端连接状态表 (替代原来的饼图)
+        // 使用 VBox 包装 TableView
+        VBox terminalListContainer = createTableContainer("在线终端监控", createTerminalTable());
+        terminalListContainer.setPrefSize(650, 250); // 限制大小
+
         // 设置弹性布局
         HBox.setHgrow(statsContainer, Priority.ALWAYS);
-        HBox.setHgrow(chartContainer, Priority.ALWAYS);
+        HBox.setHgrow(terminalListContainer, Priority.ALWAYS);
 
-        topRow.getChildren().addAll(statsContainer, chartContainer);
+        topRow.getChildren().addAll(statsContainer, terminalListContainer);
         return topRow;
     }
 
@@ -349,16 +432,6 @@ public class TicketCoreUI extends Application {
         container.getChildren().addAll(titleLabel, chart);
 
         return container;
-    }
-
-    /**
-     * 创建订单状态饼图
-     */
-    private PieChart createOrderStatusChart() {
-        orderStatusChart = new PieChart();
-        orderStatusChart.setStyle("-fx-font-size: 10px;");
-        updateOrderStatusChart();
-        return orderStatusChart;
     }
 
     /**
@@ -726,6 +799,9 @@ public class TicketCoreUI extends Application {
             List<Train> trains = getRealTimeTrains();
             List<Order> allOrders = getRealTimeOrders();
 
+            // 新增：获取实时终端连接数据
+            List<TerminalConnectionModel> activeTerminals = getRealTimeTerminals();
+
             Platform.runLater(() -> {
                 // 更新车次数据
                 trainData.setAll(trains);
@@ -734,7 +810,8 @@ public class TicketCoreUI extends Application {
                 // 更新订单数据
                 orderData.setAll(allOrders);
                 updateOrderStats(allOrders.size());
-                updateOrderStatusChart();
+                // 更新终端表格
+                terminalData.setAll(activeTerminals); // 刷新列表
 
                 // 更新最后刷新时间
                 updateLastRefreshTime();
@@ -760,6 +837,38 @@ public class TicketCoreUI extends Application {
                 updateUISyncStatus(false);
             });
         }
+    }
+
+    // 🔧 辅助方法：从 Server 获取数据并转换
+    private List<TerminalConnectionModel> getRealTimeTerminals() {
+        List<TerminalConnectionModel> list = new ArrayList<>();
+
+        // 调用 TicketServer 的静态方法获取 ClientHandler 列表
+        // 注意：这里需要导入 com.bupt.ticket.core.socket.TicketServer 和 ClientHandler
+        List<com.bupt.ticket.core.socket.ClientHandler> handlers =
+                com.bupt.ticket.core.socket.TicketServer.getAllClients();
+
+        for (com.bupt.ticket.core.socket.ClientHandler handler : handlers) {
+            if (handler == null) continue;
+
+            String id = handler.getClientId() != null ? handler.getClientId() : "未知";
+            String type = handler.getClientType() != null ? handler.getClientType() : "未注册";
+            boolean isAlive = handler.isConnected() && !handler.isHeartbeatTimeout();
+            String status = isAlive ? "在线" : "超时/离线";
+
+            // 格式化时间
+            DateTimeFormatter formatter = DateTimeFormatter.ofPattern("HH:mm:ss");
+            String connectTime = handler.getConnectTime() != null ? handler.getConnectTime().format(formatter) : "-";
+            String heartbeat = handler.getLastHeartbeat() != null ? handler.getLastHeartbeat().format(formatter) : "-";
+
+            // 这里的 IP 获取需要 ClientHandler 暴露 getClientSocket() 或直接暴露 ip 字符串
+            // 假设 ClientHandler.toString() 或 getClientInfo() 里有 IP，或者我们无法直接获取 Socket
+            // 为了简单，我们暂时填 "-" 或者修改 ClientHandler 增加 getIp() 方法
+            String ip = "-";
+
+            list.add(new TerminalConnectionModel(id, type, status, ip, connectTime, heartbeat));
+        }
+        return list;
     }
 
     /**
@@ -843,27 +952,6 @@ public class TicketCoreUI extends Application {
         });
     }
 
-    /**
-     * 更新订单状态图表
-     */
-    private void updateOrderStatusChart() {
-        Platform.runLater(() -> {
-            orderStatusChart.getData().clear();
-
-            Map<OrderStatus, Long> statusCounts = new HashMap<>();
-            for (Order order : orderData) {
-                statusCounts.merge(order.getStatus(), 1L, Long::sum);
-            }
-
-            for (Map.Entry<OrderStatus, Long> entry : statusCounts.entrySet()) {
-                PieChart.Data slice = new PieChart.Data(
-                        entry.getKey().getDescription() + " (" + entry.getValue() + ")",
-                        entry.getValue()
-                );
-                orderStatusChart.getData().add(slice);
-            }
-        });
-    }
 
     /**
      * 更新系统状态显示

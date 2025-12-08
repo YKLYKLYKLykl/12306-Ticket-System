@@ -48,6 +48,10 @@ public class TerminalServiceSocketAdapter {
     private static final ExecutorService virtualThreadExecutor =
             Executors.newThreadPerTaskExecutor(Thread.ofVirtual().factory());
 
+    // 新增：保存终端自身的配置信息
+    private String terminalId;
+    private String terminalType; // 如 "MOBILE_APP", "KIOSK"
+
     public TerminalServiceSocketAdapter() {
         this.host = NetworkConfig.getCoreServerHost();
         this.port = NetworkConfig.getCoreServerPort();
@@ -232,6 +236,9 @@ public class TerminalServiceSocketAdapter {
         connectionHealthy = true;
         resetStatistics(); // 重置统计信息
         System.out.println("🔗 长连接已建立: " + host + ":" + port);
+
+        // 新增：立即发送注册消息
+        sendRegisterHandshake();
     }
 
     public synchronized boolean reconnect() {
@@ -339,5 +346,43 @@ public class TerminalServiceSocketAdapter {
 
     public int getCurrentTimeout() {
         return currentTimeout;
+    }
+
+    // 新增：设置终端信息的方法 (必须在 connect 之前调用，或者由构造函数传入)
+    public void setTerminalInfo(String id, String type) {
+        this.terminalId = id;
+        this.terminalType = type;
+
+        // 🔧 架构师新增：如果连接已经建立，立即补发握手
+        if (this.connectionHealthy) {
+            sendRegisterHandshake();
+        }
+    }
+
+    // ✨ 新增：发送握手注册消息
+    private void sendRegisterHandshake() {
+        if (terminalId == null) return; // 如果还没设置ID，就不发（或者发个匿名的）
+
+        try {
+            // 构建元数据对象
+            java.util.Map<String, String> metadata = new java.util.HashMap<>();
+            metadata.put("type", terminalType != null ? terminalType : "UNKNOWN");
+            metadata.put("version", "2.0");
+
+            SocketMessage registerMsg = new SocketMessage(
+                    com.bupt.ticket.common.constants.MessageType.TERMINAL_REGISTER,
+                    JsonUtils.toJson(metadata), // 将元数据放入 data 字段
+                    terminalId, // source
+                    "ticket-core" // target
+            );
+
+            // 直接使用 out 发送，绕过 sendRequest 的复杂逻辑（因为这是握手）
+            String json = JsonUtils.toJson(registerMsg);
+            out.println(json);
+            System.out.println("📤 发送身份注册消息: " + terminalId + " (" + terminalType + ")");
+
+        } catch (Exception e) {
+            System.err.println("❌ 发送注册消息失败: " + e.getMessage());
+        }
     }
 }

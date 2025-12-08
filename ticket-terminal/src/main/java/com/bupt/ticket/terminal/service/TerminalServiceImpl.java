@@ -32,14 +32,20 @@ public class TerminalServiceImpl implements TerminalService {
         int port = NetworkConfig.getCoreServerPort();
         boolean useMockMode = useMockMode();
 
-//        this.socketAdapter = new TerminalServiceSocketAdapter(host, port, useMockMode);
-        // 使用配置驱动的方式
+        // 1. 创建 Adapter
         this.socketAdapter = new TerminalServiceSocketAdapter();
+
+        // 🔧 架构师修改：在此处注入终端元数据！
+        // 这样在 initializeConnection() -> connect() -> sendRegisterHandshake() 时，Adapter 就知道发什么了
+        this.socketAdapter.setTerminalInfo(
+                TerminalConfig.getDynamicTerminalId(),
+                TerminalConfig.TERMINAL_TYPE.name()
+        );
 
         this.trainCache = new HashMap<>();
         initializeTerminalStatus();
 
-        // 🔧 初始化连接
+        // 2. 初始化连接 (内部会调用 connect -> sendRegisterHandshake)
         initializeConnection();
     }
 
@@ -242,7 +248,7 @@ public class TerminalServiceImpl implements TerminalService {
             return LockResult.failure(errorMsg, ErrorCode.INVALID_PASSENGER_COUNT.name());
         }
 
-        request.setTerminalId(TerminalConfig.TERMINAL_ID);
+        request.setTerminalId(TerminalConfig.getDynamicTerminalId());
 
         try {
             SocketMessage message = new SocketMessage(

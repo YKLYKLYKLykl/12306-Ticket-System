@@ -256,4 +256,10 @@ public class TicketServiceImpl implements TicketService {
         System.err.println("Service Error: " + method + " - " + e.getMessage());
         if (CoreConfig.Development.ENABLE_DEBUG_LOGGING) e.printStackTrace();
     }
+
+    @Override
+    public List<com.bupt.ticket.core.socket.ClientHandler> getConnectedClients() {
+        // 直接从 Server 获取实时连接列表
+        return com.bupt.ticket.core.socket.TicketServer.getAllClients();
+    }
 }

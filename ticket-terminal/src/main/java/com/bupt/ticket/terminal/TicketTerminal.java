@@ -77,4 +77,5 @@ public class TicketTerminal {
         System.out.println("核心服务器: " + TerminalConfig.getCoreServerHost() + ":" + TerminalConfig.getCoreServerPort());
         System.out.println("==========================================\n");
     }
+
 }

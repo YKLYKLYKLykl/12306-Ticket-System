@@ -91,4 +91,6 @@ public interface TicketService {
      * @return 状态信息字符串
      */
     String getServiceStatus();
+
+    List<com.bupt.ticket.core.socket.ClientHandler> getConnectedClients();
 }

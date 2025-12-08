@@ -9,6 +9,7 @@ import com.bupt.ticket.common.constants.ErrorCode;
 import java.io.*;
 import java.net.Socket;
 import java.time.LocalDateTime;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -133,9 +134,45 @@ public class ClientHandler implements Runnable {
                 return;
             }
 
-            // 更新客户端标识（首次消息时注册）
-            if (clientId == null && request.getSource() != null) {
-                registerClient(request.getSource(), request.getType());
+            // ✨ 关键修改：如果是注册消息，优先处理元数据解析
+            if (request.getType() == MessageType.TERMINAL_REGISTER ||
+                    request.getType() == MessageType.SOURCE_REGISTER) {
+
+                // 解析 data 字段里的元数据
+                String specificType = null;
+                try {
+                    // 1. 尝试解析 data 为 Map
+                    Map<String, Object> metadata = null;
+                    Object dataObj = request.getData();
+
+                    if (dataObj instanceof String) {
+                        metadata = JsonUtils.safeFromJson((String) dataObj, new com.fasterxml.jackson.core.type.TypeReference<>() {
+                        });
+                    } else if (dataObj instanceof Map) {
+                        metadata = (Map<String, Object>) dataObj;
+                    }
+
+                    // 2. 提取具体类型
+                    if (metadata != null) {
+                        // 优先找 "type" (手动握手包)
+                        if (metadata.containsKey("type")) {
+                            specificType = String.valueOf(metadata.get("type"));
+                        }
+                        // ✨ 修复：兼容 TerminalStatus 对象中的 "terminalType"
+                        else if (metadata.containsKey("terminalType")) {
+                            specificType = String.valueOf(metadata.get("terminalType"));
+                        }
+                    }
+                } catch (Exception e) {
+                    System.out.println("⚠️ 解析注册元数据失败: " + e.getMessage());
+                }
+
+                // 使用解析出的具体类型进行注册
+                registerClient(request.getSource(), request.getType(), specificType);
+
+            } else if (clientId == null && request.getSource() != null) {
+                // 非注册消息，但还没 ID，使用旧逻辑注册
+                registerClient(request.getSource(), request.getType(), null);
             }
 
             // 路由到业务适配器处理
@@ -186,19 +223,26 @@ public class ClientHandler implements Runnable {
     /**
      * 注册客户端信息
      */
-    private void registerClient(String source, MessageType messageType) {
+    private void registerClient(String source, MessageType messageType, String specificType) {
+        // 如果 ID 变了，先注销旧的
+        if (this.clientId != null && !this.clientId.equals(source)) {
+            if (ticketServer != null) ticketServer.unregisterClientHandler(this.clientId);
+        }
+
         this.clientId = source;
 
-        if (messageType == MessageType.TERMINAL_REGISTER) {
-            this.clientType = "terminal";
-        } else if (messageType == MessageType.SOURCE_REGISTER) {
-            this.clientType = "source";
-        } else if (messageType.name().startsWith("TERMINAL_")) {
-            this.clientType = "terminal";
-        } else if (messageType.name().startsWith("SOURCE_")) {
-            this.clientType = "source";
+        // 确定最终类型
+        if (specificType != null && !specificType.isEmpty()) {
+            this.clientType = specificType; // ✅ 使用终端传来的具体类型 (如 MOBILE_APP)
         } else {
-            this.clientType = "unknown";
+            // 降级逻辑
+            if (messageType == MessageType.TERMINAL_REGISTER) {
+                this.clientType = "TERMINAL (Generic)";
+            } else if (messageType == MessageType.SOURCE_REGISTER) {
+                this.clientType = "SOURCE_SYSTEM";
+            } else {
+                this.clientType = "UNKNOWN";
+            }
         }
 
         if (ticketServer != null && clientId != null) {

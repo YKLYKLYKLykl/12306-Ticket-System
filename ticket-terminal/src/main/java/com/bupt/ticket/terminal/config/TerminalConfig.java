@@ -53,6 +53,7 @@ public class TerminalConfig {
      */
     public static void setTerminalId(String id) {
         customFullId = id;
+        TERMINAL_ID = id; // 🔄 同步更新
     }
 
     /**
@@ -60,11 +61,16 @@ public class TerminalConfig {
      * 如果命令行设置了ID，返回设置的ID；否则返回 "类型前缀-随机ID"
      */
     public static String getDynamicTerminalId() {
+        String id;
         if (customFullId != null) {
-            return customFullId;
+            id = customFullId;
+        } else {
+            id = TERMINAL_TYPE.getCode() + "-" + BASE_ID;
         }
-        // ID 前缀随类型变化，例如: APP-A1B2C3D4
-        return TERMINAL_TYPE.getCode() + "-" + BASE_ID;
+
+        // 🔄 同步更新旧的静态变量，防止旧代码读到错的值
+        TERMINAL_ID = id;
+        return id;
     }
 
     /**
@@ -75,7 +81,7 @@ public class TerminalConfig {
     }
 
     // 为了兼容旧代码中的引用
-    public static final String TERMINAL_ID = "T-" + BASE_ID;
+    public static String TERMINAL_ID = BASE_ID;
 
     // 内部类兼容 (为了兼容你提供的代码结构)
     public static class DynamicConfig {

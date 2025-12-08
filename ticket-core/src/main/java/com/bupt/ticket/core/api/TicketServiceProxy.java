@@ -5,6 +5,7 @@ import com.bupt.ticket.common.models.*;
 import com.bupt.ticket.common.constants.*;
 import com.bupt.ticket.common.utils.JsonUtils;
 import com.bupt.ticket.common.exception.TicketSystemException;
+import com.bupt.ticket.core.socket.ClientHandler;
 import com.fasterxml.jackson.core.type.TypeReference;
 
 import java.io.*;
@@ -173,6 +174,11 @@ public class TicketServiceProxy implements TicketService {
         } catch (TicketSystemException e) {
             return "DISCONNECTED - " + e.getMessage();
         }
+    }
+
+    @Override
+    public List<ClientHandler> getConnectedClients() {
+        return List.of();
     }
 
     public void disconnect() {

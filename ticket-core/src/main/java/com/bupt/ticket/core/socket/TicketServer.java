@@ -27,13 +27,18 @@ public class TicketServer {
     private final ConcurrentHashMap<String, ClientHandler> clientHandlers = new ConcurrentHashMap<>();
     private final TicketServiceSocketAdapter ticketServiceAdapter;
 
+    // 🔧 架构师新增：静态实例引用，便于Service层获取状态
+    private static TicketServer instance;
+
     public TicketServer(TicketServiceSocketAdapter ticketServiceAdapter) {
         this.ticketServiceAdapter = ticketServiceAdapter;
+        instance = this; // 注册实例
     }
 
-    /**
-     * 启动Socket服务器
-     */
+
+        /**
+         * 启动Socket服务器
+         */
     public void start() {
         if (isRunning.get()) {
             System.out.println("⚠️ 服务器已经在运行中");
@@ -195,5 +200,12 @@ public class TicketServer {
                 handler.sendMessage(message);
             }
         });
+    }
+
+
+    // 新增：获取当前所有连接的客户端信息
+    public static java.util.List<ClientHandler> getAllClients() {
+        if (instance == null) return java.util.Collections.emptyList();
+        return new java.util.ArrayList<>(instance.clientHandlers.values());
     }
 }
